@@ -1,0 +1,312 @@
+"""Fast checks of the rules, without a browser."""
+
+import asyncio
+import io
+import itertools
+import json
+import random
+import sqlite3
+
+import pytest
+from openpyxl import load_workbook
+from pydantic import ValidationError
+
+from lab.complaints import HEADERS, build
+from valai import (
+    assess,
+    config,
+    db,
+    extract,
+    fingerprint,
+    graph,
+    ingest,
+    intel,
+    llm,
+    pipeline,
+    proxy,
+    reports,
+)
+
+
+def found(text, **kw):
+    return {(i["type"], i["value"]) for i in extract.extract(text, **kw)}
+
+
+@pytest.mark.parametrize(("text", "want"), [
+    ("see hxxps://Bad-Loan[.]co[.]in/pay.", ("url", "https://bad-loan.co.in/pay")),
+    ("see bad-loan dot com today", ("domain", "bad-loan.com")),
+    ("quickrupee புள்ளி காம் தளம்", ("domain", "quickrupee.com")),
+    ("rapidcash.example-ல் கட்டினேன்", ("domain", "rapidcash.example")),
+    ("paid to a.b-c@okaxis.", ("upi", "a.b-c@okaxis")),
+    ("mail me@site.co.in", ("email", "me@site.co.in")),
+    ("call +91 65000-12345", ("phone", "6500012345")),
+    ("whatsapp 6500012345", ("whatsapp", "6500012345")),
+    ("https://wa.me/916500012345", ("whatsapp", "6500012345")),
+    ("join t.me/Tips_Daily now", ("telegram", "tips_daily")),
+    ("instagram id @deal.shop", ("instagram", "deal.shop")),
+    ("account number 123456789012 IFSC DEMO0123456", ("bank_account", "123456789012")),
+    ("http://evil.com@real-bad.com/x", ("domain", "real-bad.com")),
+])
+def test_indicator_is_found(text, want):
+    assert want in found(text)
+
+
+@pytest.mark.parametrize("text", [
+    "I lost money.In June they called", "UTR 412345678901 dated 01.12.2026", "Paid Rs.3000. No reply.", "my number is 9876543210",
+    "version 1.2.3.4 of the app", "",
+])
+def test_nothing_is_invented(text):
+    assert not found(text)
+
+
+def test_complainants_own_phone_is_left_out():
+    assert not found("They called 6500012345", own_phones=["+91 65000 12345"])
+
+
+def test_demo_sheet_extraction_matches_ground_truth():
+    rows, truth = build()
+    for row in rows:
+        text = "\n".join([row[7], *(f"{h}: {v}" for h, v in zip(HEADERS[8:], row[8:], strict=True) if v)])
+        hosts = {v for t, v in found(text, own_phones=[row[5]]) if t == "domain"}
+        assert hosts == ({truth[row[0]]} if truth[row[0]] else set()), text
+
+
+@pytest.mark.parametrize(("a", "b", "match"), [
+    ("rnarinabank.example", "marinabank.example", True), ("marina-bank-kyc.example", "marinabank.example", True), ("sbi.top", "sbi.co.in", True),
+    ("hdfcbnak.com", "hdfcbank.com", True), ("amazon.in", "amazon.in", False), ("kaveri.com", "sbi.co.in", False), ("quickrupee-2.com", "quickrupee-1.com", True),
+])
+def test_lookalikes(a, b, match):
+    assert bool(extract.lookalike(a, [b])) is match
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1", "10.1.2.3", "192.168.0.1", "169.254.169.254", "::1", "fe80::1", "::ffff:127.0.0.1", "0.0.0.0", "100.64.0.1", "224.0.0.1"])
+def test_private_addresses_are_refused(address):
+    assert not proxy.is_public(address)
+
+
+def test_public_address_is_allowed():
+    assert proxy.is_public("8.8.8.8")
+
+
+def send(raw):
+    async def run():
+        async with proxy.GuardProxy() as p:
+            reader, writer = await asyncio.open_connection("127.0.0.1", p.port)
+            writer.write(raw)
+            answer = await asyncio.wait_for(reader.read(), 10)
+            writer.close()
+            return answer.decode()
+    return asyncio.run(run())
+
+
+def test_proxy_refuses_writes_and_local_targets():
+    assert "write_blocked" in send(b"POST http://example.com/ HTTP/1.1\r\nHost: example.com\r\n\r\n")
+    assert "private_address" in send(b"GET http://127.0.0.1:80/ HTTP/1.1\r\nHost: x\r\n\r\n")
+    assert "private_address" in send(b"CONNECT localhost:443 HTTP/1.1\r\n\r\n")
+    assert "dns_failure" in send(b"GET http://nothing.example/ HTTP/1.1\r\nHost: x\r\n\r\n")
+    assert "bad_request" in send(b"nonsense\r\n\r\n")
+
+
+def rows(**sites):
+    return [{"site_id": int(s[1:]), "type": t, "value": v} for s, prints in sites.items() for t, v in prints]
+
+
+STRENGTH = config.DEFAULTS["link_strength"]
+
+
+def test_strong_identifier_links_and_weak_ones_do_not():
+    clusters, possible = graph.link([1, 2, 3, 4], rows(s1=[("upi", "x"), ("ip", "9")], s2=[("upi", "x")], s3=[("ip", "9"), ("nameservers", "n")], s4=[("ip", "9"), ("nameservers", "n")]), STRENGTH)
+    assert clusters == [[1, 2]]
+    assert not possible
+
+
+def test_medium_plus_another_is_only_suggested_until_an_officer_decides():
+    prints = rows(s1=[("analytics", "G"), ("ip", "9")], s2=[("analytics", "G"), ("ip", "9")])
+    clusters, possible = graph.link([1, 2], prints, STRENGTH)
+    assert not clusters
+    assert [(p["a"], p["b"]) for p in possible] == [(1, 2)]
+    decision = {"kind": "sites", "a": "1", "b": "2"}
+    assert graph.link([1, 2], prints, STRENGTH, [{**decision, "decision": "approve"}])[0] == [[1, 2]]
+    assert graph.link([1, 2], prints, STRENGTH, [{**decision, "decision": "reject"}]) == ([], [])
+
+
+def test_identifier_of_an_honest_site_never_links():
+    prints = rows(s1=[("chat_widget", "c")], s2=[("chat_widget", "c")], s3=[("chat_widget", "c")])
+    assert graph.link([1, 2, 3], prints, STRENGTH, excluded=[3]) == ([], [])
+
+
+def test_rejected_and_test_identifiers_never_link():
+    prints = rows(s1=[("upi", "x"), ("merchant_key", "rzp_test_1")], s2=[("upi", "x"), ("merchant_key", "rzp_test_1")])
+    assert graph.link([1, 2], prints, STRENGTH, [{"kind": "fingerprint", "a": "upi", "b": "x", "decision": "reject"}]) == ([], [])
+
+
+def make(i, registrar="R", hosting="H", routes=(), credentials=False):
+    return {"id": i, "host": f"s{i}", "registrar": registrar, "hosting": hosting, "routes": [{"kind": k, "provider": p, "value": v} for k, p, v in routes], "credentials": credentials}
+
+
+def test_plan_prefers_payment_provider_when_it_stops_everything():
+    p = graph.plan([make(i, f"R{i}", f"H{i}", [("gateway", "Pay", "k")]) for i in range(5)])
+    assert [s["kind"] for s in p["steps"]] == ["gateway"]
+    assert p["saved_percent"] == 80
+
+
+def test_plan_does_not_count_a_site_with_another_open_payment_route():
+    p = graph.plan([make(1, routes=[("gateway", "Pay", "k"), ("upi", "U", "a@b")])])
+    assert [s["kind"] for s in p["steps"]] == ["hosting"] or [s["kind"] for s in p["steps"]] == ["registrar"]
+
+
+@pytest.mark.parametrize("site", [make(1, routes=[("crypto", None, "w")]), make(1, routes=[("gateway", "Pay", "k")], credentials=True), make(1)])
+def test_plan_takes_unblockable_and_phishing_sites_offline(site):
+    assert graph.plan([site])["steps"][0]["kind"] in ("hosting", "registrar")
+
+
+def brute(sites):
+    """Independent check of the smallest number of notices, straight from the definition."""
+    options = {("r", s["registrar"]) for s in sites} | {("h", s["hosting"]) for s in sites} | {("p", r["kind"], r["provider"]) for s in sites for r in s["routes"] if r["kind"] != "crypto"}
+    for n in range(1, len(sites) + 1):
+        for pick in itertools.combinations(options, n):
+            if all(("r", s["registrar"]) in pick or ("h", s["hosting"]) in pick or (s["routes"] and not s["credentials"] and all(("p", r["kind"], r["provider"]) in pick for r in s["routes"])) for s in sites):
+                return n
+    return None
+
+
+def test_plan_is_minimal_on_random_operators():
+    rnd = random.Random(7)
+    for _ in range(150):
+        pool = [("gateway", "G1", "k1"), ("gateway", "G2", "k2"), ("upi", "U1", "a@u1"), ("bank", "B1", "111"), ("crypto", None, "w")]
+        sites = [make(i, f"R{rnd.randrange(4)}", f"H{rnd.randrange(4)}", rnd.sample(pool, rnd.randrange(3)), rnd.random() < 0.2) for i in range(rnd.randrange(1, 7))]
+        p = graph.plan(sites)
+        assert len(p["steps"]) == brute(sites)
+        assert p["steps"][-1]["total_stopped"] == len(sites)
+
+
+def test_large_plan_falls_back_and_still_stops_everything():
+    p = graph.plan([make(i, f"R{i}", f"H{i % 15}") for i in range(40)])
+    assert p["method"] == "greedy"
+    assert p["steps"][-1]["total_stopped"] == 40
+    assert len(p["steps"]) == 15
+
+
+def test_operator_letters():
+    assert [graph.label(n) for n in (1, 26, 27, 53)] == ["A", "Z", "AA", "BA"]
+
+
+def test_score_never_passes_100_and_grows_with_each_flag():
+    assert assess.combine([]) == 0
+    assert assess.combine([20]) == 20
+    assert assess.combine([50, 50]) == 75
+    assert assess.combine([40] * 30) <= 100
+
+
+@pytest.mark.parametrize(("name", "person"), [("RAMESH K", True), ("Arun P", True), ("Sri Ventures", False), ("Kaveri Handlooms", False), ("ABC Pvt Ltd", False)])
+def test_person_or_business(name, person):
+    assert assess.is_person(name) is person
+
+
+def test_upi_link_parsing():
+    assert fingerprint.parse_upi("upi://pay?pa=A.b@okdemo&pn=Ram%20K&am=1") == {"vpa": "a.b@okdemo", "payee": "Ram K"}
+    assert fingerprint.parse_upi("https://x.com") is None
+    assert fingerprint.parse_upi("upi://pay?pn=x") is None
+
+
+def test_rdap_parsing():
+    card = ["vcard", [["fn", {}, "text", "Name Co"], ["email", {}, "text", "abuse@name.co"]]]
+    out = intel.parse_rdap({"events": [{"eventAction": "registration", "eventDate": "2026-01-01T00:00:00Z"}], "nameservers": [{"ldhName": "NS1.X.COM"}],
+                            "entities": [{"roles": ["registrar"], "vcardArray": card, "entities": [{"roles": ["abuse"], "vcardArray": card}]}]})
+    assert (out["registrar"], out["abuse_email"], out["nameservers"], out["private"]) == ("Name Co", "abuse@name.co", ["ns1.x.com"], True)
+
+
+def test_feed_formats():
+    assert pipeline.parse_feed('["a.com","*.b.in"]', "list") == ["a.com", "b.in"]
+    assert pipeline.parse_feed("# note\n127.0.0.1\tbad.com\nhttps://evil.org/x\n", "list") == ["bad.com", "evil.org"]
+    assert pipeline.parse_feed('[{"name_value":"www.c.com\\n*.c.com"}]', "crtsh") == ["c.com"]
+
+
+CSV = "Acknowledgement No,Crime Additional Information,Suspect Mobile\n1,went to bad-loan.com,6500012345\n2,\"two\nlines\",\n"
+
+
+def test_csv_sheet_with_row_numbers():
+    out = ingest.complaints(CSV.encode(), "x.csv")
+    assert [(c["row"], c["ref"]) for c in out] == [(2, "1"), (3, "2")]
+    assert "Suspect Mobile: 6500012345" in out[0]["narrative"]
+
+
+@pytest.mark.parametrize(("data", "name"), [(b"a,b\n1,2", "x.csv"), (b"not a workbook", "x.xlsx"), (b"x", "x.pdf"), (b"", "x.csv"), (b"Acknowledgement No,Crime Additional Information\n", "x.csv")])
+def test_bad_sheets_are_explained(data, name):
+    with pytest.raises(ingest.BadFile):
+        ingest.complaints(data, name)
+
+
+def test_same_file_and_same_complaint_are_not_counted_twice(store):
+    assert pipeline.import_complaints(CSV.encode(), "x.csv", "t")["added"] == 2
+    with pytest.raises(ingest.BadFile):
+        pipeline.import_complaints(CSV.encode(), "x.csv", "t")
+    assert pipeline.import_complaints((CSV + "3,new\n").encode(), "y.csv", "t") == {"added": 1, "skipped": 2, "indicators": 0}
+
+
+def test_audit_log_is_append_only_and_shows_tampering(store):
+    db.audit("a", "one", x=1)
+    db.audit("a", "two")
+    sha = db.store_evidence(b"proof", "screenshot", "x")
+    assert db.verify_integrity()["ok"]
+    with pytest.raises(sqlite3.IntegrityError):
+        db.conn().execute("UPDATE audit SET actor='b'")
+    with pytest.raises(sqlite3.IntegrityError):
+        db.conn().execute("DELETE FROM captures") if db.one("SELECT 1 FROM captures") else db.conn().execute("DELETE FROM audit")
+    db.evidence_path(sha).write_bytes(b"changed")
+    assert db.verify_integrity()["bad_evidence"][0]["problem"] == "altered"
+    db.evidence_path(sha).write_bytes(b"proof")
+    db.conn().execute("DROP TRIGGER audit_no_update")
+    db.conn().execute("UPDATE audit SET detail='{}' WHERE id=1")
+    assert db.verify_integrity()["broken_at"] == 1
+
+
+def test_failed_transaction_leaves_nothing(store):
+    with pytest.raises(RuntimeError), db.tx():
+        db.audit("a", "one")
+        raise RuntimeError
+    assert not db.rows("SELECT * FROM audit")
+
+
+def change(**kw):
+    return {**json.loads(json.dumps(config.DEFAULTS)), **kw}
+
+
+@pytest.mark.parametrize("bad", [
+    change(levels={"medium": 60, "high": 50, "critical": 75}), change(flags={}), change(extra=1),
+    change(llm={"enabled": True, "url": "https://api.example.com/v1", "model": ""}), change(llm={"enabled": True, "url": "http://127.0.0.1.evil.com/v1", "model": ""}),
+    change(keyword_flags=[{"id": "k_x", "group": "content", "label": "x", "weight": 5, "patterns": ["("]}]), change(categories=[]),
+])
+def test_unsafe_rules_are_rejected(store, bad):
+    with pytest.raises(ValidationError):
+        config.save(bad, "t")
+    assert config.load() == config.DEFAULTS
+
+
+def test_default_rules_are_valid(store):
+    config.save(config.DEFAULTS, "t")
+    assert db.rows("SELECT action FROM audit") == [{"action": "rules_changed"}]
+
+
+def test_local_ai_answers_must_be_grounded(monkeypatch):
+    monkeypatch.setattr(llm, "_ask", lambda *a: {"values": ["fast loan dot example", "invented-site.com", 7]})
+    out = llm.read_complaint({}, "m", "I used fast loan dot example yesterday")
+    assert "invented-site.com" not in {i["value"] for i in out}
+    monkeypatch.setattr(llm, "_ask", lambda *a: {"values": ["quick rupee dot example"]})
+    out = llm.read_complaint({}, "m", "They sent me to a page called quick rupee dot example")
+    assert {i["value"] for i in out if i["type"] == "domain"} == {"quickrupee.example"}
+    monkeypatch.setattr(llm, "_ask", lambda *a: {"category": "made_up", "reason": "x"})
+    assert llm.classify({}, "m", "text", config.DEFAULTS["categories"]) is None
+    monkeypatch.setattr(llm, "_ask", lambda *a: {"category": "Fake loan website", "reason": "fee first"})
+    assert llm.classify({}, "m", "text", config.DEFAULTS["categories"])["category"] == "loan"
+    monkeypatch.setattr(llm, "_ask", lambda *a: ["not", "a", "dict"])
+    assert llm.read_complaint({}, "m", "x") == []
+
+
+def test_exports_cannot_run_formulas():
+    row = ["=1+1", "@cmd", "\x07bell", 5, *[""] * (len(reports.FIELDS) - 4)]
+    text = reports.to_csv([row]).decode("utf-8-sig")
+    assert "'=1+1" in text
+    assert "'@cmd" in text
+    sheet = load_workbook(io.BytesIO(reports.to_xlsx([row]))).active
+    assert (sheet["A2"].data_type, sheet["A2"].value, sheet["C2"].value, sheet["D2"].value) == ("s", "=1+1", "bell", 5)

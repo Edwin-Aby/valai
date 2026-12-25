@@ -1,0 +1,37 @@
+[project]
+name = "valai"
+version = "0.1.0"
+description = "VALAI: cyber patrolling that links scam websites to the operators behind them"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+  "fastapi",
+  "uvicorn",
+  "python-multipart",
+  "playwright",
+  "httpx",
+  "dnspython",
+  "tldextract",
+  "openpyxl",
+  "python-docx",
+  "zxing-cpp",
+  "pillow",
+  "cryptography",
+]
+
+[dependency-groups]
+dev = ["pytest", "ruff"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 110
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff.lint]
+# A job boundary must survive any single failure; it logs the error and carries on.
+ignore = ["BLE001"]
