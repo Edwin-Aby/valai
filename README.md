@@ -4,7 +4,7 @@
 
 VALAI is a cyber-patrolling prototype for the TN Police Hackathon 2026, Problem Statement 2. It reads the daily NCRP complaint sheet, visits every website named in it, and works out which sites are likely run by the same people. It then finds the fewest notices that would stop all of them.
 
-Taking down one scam site at a time does not work, because the operator opens another the same day. But operators reuse things that are expensive to change: a payment merchant key, a UPI ID, a chat account, a Telegram bot. VALAI links sites through those.
+Taking down one scam site at a time does not work, because the operator can simply open another. But operators reuse things that are expensive to change: a payment merchant key, a UPI ID, a chat account, a Telegram bot. VALAI links sites through those.
 
 On the built-in demo, 50 complaints lead to 23 linked sites, 3 operators and **6 notices instead of 23**.
 
