@@ -164,13 +164,22 @@ async function overview(root) {
     <div class="grid"><section class="card"><h2>Agent activity</h2><ul class="steps" id="steps"></ul></section>
     <section class="card"><h2>Latest alerts</h2>${d.alerts.map(a => `<p><b>${esc(a.title)}</b><br><span class="soft">${when(a.at)}</span></p>`).join('') || '<p class="soft">No alerts. New sites by known operators and changes on monitored sites appear here.</p>'}
     <p class="soft">${d.ai ? `Local AI: ${esc(d.ai)}` : 'Local AI is not running. Rules and patterns are doing all the work.'}</p></section></div>
-    ${me.demo ? '<section class="card"><h2>Demo controls</h2><p class="soft">These change the synthetic sites, so you can watch VALAI react.</p><div class="actions"><button id="launch">Put a new Operator A site online</button><button id="rotate">Change a payment ID on an Operator B site</button></div></section>' : ''}`;
+    ${me.demo ? '<section class="card"><h2>Demo controls</h2><p class="soft">These change the synthetic sites, so you can watch VALAI react.</p><div class="actions"><button id="launch">Put a new Operator A site online</button><button id="rotate">Change a payment ID on an Operator B site</button></div></section><section class="card scroll" id="accuracy"><h2>Linking accuracy</h2><p class="soft">Runs the linking code on small invented cases where the right answer is known. Your data is not used or changed.</p><button id="measure">Measure linking accuracy</button></section>' : ''}`;
   root.querySelectorAll('[data-w]').forEach(i => { i.style.width = i.dataset.w + '%'; });
   importer(root);
   const run = (id, path, text) => root.querySelector(id)?.addEventListener('click', async e => { if (await act(e.target, () => post(path), text)) poll(); });
   run('#watch', '/jobs/watch', 'Looking for new sites by known operators.');
   run('#launch', '/demo/launch', r => `${r.host} is online. VALAI is now checking the certificate feed.`);
   run('#rotate', '/demo/rotate', r => `${r.host} changed. VALAI is re-checking it.`);
+  root.querySelector('#measure')?.addEventListener('click', async e => { const r = await act(e.target, () => api('/demo/accuracy')); if (r) showAccuracy(root.querySelector('#accuracy'), r); });
+}
+
+function showAccuracy(box, r) {
+  const result = c => [c.wrong ? tag('Wrong link', 'Critical') : '', c.missed ? tag('Missed link', 'Medium') : '', c.wrong || c.missed ? '' : tag('Correct', 'Low')].join(' ');
+  box.innerHTML = `<h2>Linking accuracy</h2><div class="answer"><div><strong>${r.total.right}</strong>right links</div><div><strong>${r.total.wrong}</strong>wrong links</div><div><strong>${r.total.missed}</strong>missed links</div></div>
+    <p></p><p>Of the links VALAI made, <b>${r.correct_percent}%</b> were correct. Of the links it should have made, it found <b>${r.found_percent}%</b>. A link is one pair of sites.</p>
+    <p class="soft">Many cases are hard on purpose, so use these numbers to compare versions of VALAI. They do not show its accuracy on real complaints.</p>
+    <table><thead><tr><th>Invented case<th>Result<th class="num">Right<th class="num">Wrong<th class="num">Missed</thead><tbody>${r.cases.map(c => `<tr><td>${esc(c.title)}<br><span class="soft">${esc(c.why)}${c.suggested ? `. ${c.suggested} of the missed links shown to the officer as possible links` : ''}</span><td>${result(c)}<td class="num">${c.right}<td class="num">${c.wrong}<td class="num">${c.missed}</tr>`).join('')}</tbody></table>`;
 }
 
 async function complaints(root) {
@@ -262,11 +271,21 @@ async function site(root, id) {
   root.querySelector('#mon')?.addEventListener('click', async e => { if (await act(e.target, () => post(`/sites/${id}/monitor`, { on: !s.monitored }), s.monitored ? 'Monitoring stopped.' : 'This site will be re-checked regularly.')) reload(); });
 }
 
+const decide = (b, body, text) => act(b, () => post('/links', body), text).then(r => r && reload());
+function nearSection(near, byId) {
+  if (!near.length) return '';
+  const why = x => x.conflict ? `They share this, but take money through different merchant accounts. It may be one operator with two accounts, or two operators with the same supplier.` : 'They share weaker identifiers only.';
+  return `<section class="card"><h2>Possible links</h2><p class="soft">These sites stay separate unless an officer joins them.</p>${near.map((x, n) => `<div class="flag"><b class="w">?</b><div class="wrap">${[x.a, x.b].map(k => `<a href="#/sites/${k}">${esc(byId[k].host)}</a>${byId[k].operator ? ` (Operator ${esc(byId[k].operator)})` : ''}`).join(' and ')}<br>${x.shared.map(k => `${fpName(k.type)}: <span class="mono">${esc(k.value)}</span>`).join('<br>')}<br>${why(x)}</div><div class="actions"><button class="small" data-near="${n}" data-d="approve">Join</button><button class="small" data-near="${n}" data-d="reject">Dismiss</button></div></div>`).join('')}</section>`;
+}
+function bindNear(root, near) {
+  root.querySelectorAll('[data-near]').forEach(b => { const x = near[b.dataset.near]; b.onclick = () => decide(b, { kind: 'sites', a: String(x.a), b: String(x.b), decision: b.dataset.d }, 'Links updated.'); });
+}
+
 async function operators(root, id) {
-  const d = await api('/operators'), byId = Object.fromEntries(d.sites.map(s => [s.id, s]));
-  if (!d.operators.length) { root.innerHTML = head('Operators', 'Sites that share strong fingerprints are likely run by the same people.') + job + '<section class="card empty"><h2>No operators yet</h2><p>An operator appears when two captured sites share a merchant key, UPI ID, chat account or another strong identifier.</p></section>'; return; }
+  const d = await api('/operators'), byId = Object.fromEntries(d.sites.map(s => [s.id, s])), near = d.possible.filter(x => byId[x.a] && byId[x.b]);
+  if (!d.operators.length) { root.innerHTML = head('Operators', 'Sites that share strong fingerprints are likely run by the same people.') + job + '<section class="card empty"><h2>No operators yet</h2><p>An operator appears when two captured sites share a merchant key, UPI ID, chat account or another strong identifier.</p></section>' + nearSection(near, byId); bindNear(root, near); return; }
   const o = d.operators.find(x => x.id === Number(id)) || d.operators[0], links = d.links.filter(l => l.operator_id === o.id), members = o.sites.map(x => byId[x]);
-  const pending = members.filter(s => s.verification === 'Pending'), near = d.possible.filter(x => byId[x.a] && byId[x.b]);
+  const pending = members.filter(s => s.verification === 'Pending');
   root.innerHTML = `${head('Operators', 'Sites that share strong fingerprints are likely run by the same people.')}${job}
     <div class="ops">${d.operators.map(x => `<button data-op="${x.id}" aria-pressed="${x === o}">Operator ${esc(x.label)} (${x.size})</button>`).join('')}</div>
     <section class="card"><div class="head"><div><h2>Operator ${esc(o.label)}: ${plural(o.size, 'site')}, ${plural(o.complaints, 'complaint')}</h2><p>${o.confirmed_at ? `${tag('Confirmed')} by ${esc(o.confirmed_by)}, ${when(o.confirmed_at)}. New sites with these fingerprints raise an alert.` : 'Check the shared identifiers below, then confirm that one operator is behind these sites.'}</p></div>${o.confirmed_at ? '' : '<button class="primary" id="confirm">Confirm operator</button>'}</div>
@@ -275,7 +294,7 @@ async function operators(root, id) {
       <ol class="plan">${o.plan.steps.map((x, n) => { const wait = x.sites.filter(k => byId[k].verification !== 'Confirmed').length; return `<li><div><b>${esc(x.target)}</b> <span class="soft">${esc(d.kinds[x.kind])}</span><br>Stops ${plural(x.newly_stopped.length, 'site')}${n ? ' more' : ''}: ${x.newly_stopped.map(k => esc(byId[k].host)).join(', ')}<br><span class="mono soft">${x.identifiers.map(esc).join(', ')}</span></div><div class="actions"><button data-step="${n}" ${wait ? 'disabled' : ''}>Draft notice</button>${wait ? `<span class="soft">${plural(wait, 'site')} to verify first</span>` : ''}</div></li>`; }).join('')}</ol></section>
     <section class="card scroll"><div class="head"><h2>Sites</h2>${pending.length ? '<div class="actions"><button id="tick">Tick all pending</button><button class="primary" id="accept" disabled>Accept ticked suggestions</button></div>' : ''}</div><table><thead><tr>${pending.length ? '<th><span class="soft">Tick</span>' : ''}<th>Site<th>Risk<th>Suggested type<th>Officer</thead><tbody>${members.map(s => `<tr>${pending.length ? `<td>${s.verification === 'Pending' ? `<input type="checkbox" value="${s.id}" aria-label="Select ${esc(s.host)}">` : ''}` : ''}<td class="wrap"><a href="#/sites/${s.id}">${esc(s.host)}</a><td>${tag(s.level)} ${s.risk}%<td>${esc(s.category)}<td>${tag(s.verification)}</tr>`).join('')}</tbody></table></section>
     <section class="card scroll"><h2>Evidence for each link</h2><table><thead><tr><th>Shared identifier<th>Strength<th class="num">Sites<th></thead><tbody>${links.sort((a, b) => (a.strength < b.strength ? 1 : -1) || b.sites.length - a.sites.length).map(l => `<tr><td><b>${fpName(l.type)}</b> <span class="soft">${esc(l.detail)}</span><br><span class="mono">${esc(l.value)}</span><td>${nice(l.strength)}<td class="num">${l.sites.length}<td>${l.rejected ? tag('Rejected') : `<button class="small danger" data-t="${esc(l.type)}" data-v="${esc(l.value)}">Not evidence</button>`}</tr>`).join('')}</tbody></table></section>
-    ${near.length ? `<section class="card"><h2>Possible links</h2><p class="soft">These share weaker identifiers only. They stay separate unless an officer joins them.</p>${near.map((x, n) => `<div class="flag"><b class="w">?</b><div class="wrap"><b>${esc(byId[x.a].host)}</b> and <b>${esc(byId[x.b].host)}</b><br>${x.shared.map(k => `${fpName(k.type)}: <span class="mono">${esc(k.value)}</span>`).join('<br>')}</div><div class="actions"><button class="small" data-near="${n}" data-d="approve">Join</button><button class="small" data-near="${n}" data-d="reject">Dismiss</button></div></div>`).join('')}</section>` : ''}
+    ${nearSection(near, byId)}
     ${d.decisions.length ? `<section class="card"><h2>Link decisions</h2>${d.decisions.map((x, n) => `<div class="flag"><b class="w"></b><div class="wrap">${x.decision === 'approve' ? 'Joined' : 'Rejected'}: ${x.kind === 'sites' ? `${esc(byId[x.a]?.host)} and ${esc(byId[x.b]?.host)}` : `${fpName(x.a)} <span class="mono">${esc(x.b)}</span>`}<br><span class="soft">${esc(x.by)}, ${when(x.at)}</span></div><button class="small" data-undo="${n}">Undo</button></div>`).join('')}</section>` : ''}`;
   drawOperator(root.querySelector('#graph'), members, links.filter(l => !l.rejected), fpName);
   root.querySelectorAll('[data-op]').forEach(b => { b.onclick = () => { location.hash = '#/operators/' + b.dataset.op; }; });
@@ -289,9 +308,8 @@ async function operators(root, id) {
   root.querySelector('#tick')?.addEventListener('click', () => { boxes.forEach(b => { b.checked = true; }); count(); });
   accept?.addEventListener('click', async () => { if (await act(accept, () => post('/reviews', { site_ids: boxes.filter(b => b.checked).map(b => Number(b.value)) }), 'Decisions saved.')) reload(); });
   root.querySelectorAll('[data-step]').forEach(b => { b.onclick = async () => { if (await act(b, () => post('/notices', { operator_id: o.id, step: Number(b.dataset.step) }), 'Notice drafted.')) location.hash = '#/notices'; }; });
-  const decide = (b, body, text) => act(b, () => post('/links', body), text).then(r => r && reload());
   root.querySelectorAll('[data-t]').forEach(b => { b.onclick = async () => { if (await ask('Reject this identifier?', '<p>VALAI will stop using it to link sites, and the group may split. You can undo this.</p>', 'Reject identifier')) decide(b, { kind: 'fingerprint', a: b.dataset.t, b: b.dataset.v, decision: 'reject' }, 'Links updated.'); }; });
-  root.querySelectorAll('[data-near]').forEach(b => { const x = near[b.dataset.near]; b.onclick = () => decide(b, { kind: 'sites', a: String(x.a), b: String(x.b), decision: b.dataset.d }, 'Links updated.'); });
+  bindNear(root, near);
   root.querySelectorAll('[data-undo]').forEach(b => { const x = d.decisions[b.dataset.undo]; b.onclick = () => decide(b, { kind: x.kind, a: x.a, b: x.b, decision: 'undo' }, 'Decision undone.'); });
 }
 

@@ -11,6 +11,7 @@ import pytest
 from openpyxl import load_workbook
 from pydantic import ValidationError
 
+from lab import accuracy
 from lab.complaints import HEADERS, build
 from valai import (
     assess,
@@ -140,6 +141,57 @@ def test_rejected_and_test_identifiers_never_link():
     assert graph.link([1, 2], prints, STRENGTH, [{"kind": "fingerprint", "a": "upi", "b": "x", "decision": "reject"}]) == ([], [])
 
 
+def test_different_merchant_accounts_are_not_joined_by_another_identifier():
+    prints = rows(s1=[("merchant_key", "k1"), ("chat_widget", "c")], s2=[("merchant_key", "k1")], s3=[("merchant_key", "k2"), ("chat_widget", "c")])
+    clusters, possible = graph.link([1, 2, 3], prints, STRENGTH)
+    assert clusters == [[1, 2]]
+    assert [(p["a"], p["b"], p["conflict"]) for p in possible] == [(1, 3, True)]
+    decision = {"kind": "sites", "a": "1", "b": "3"}
+    assert graph.link([1, 2, 3], prints, STRENGTH, [{**decision, "decision": "approve"}]) == ([[1, 2, 3]], [])
+    assert graph.link([1, 2, 3], prints, STRENGTH, [{**decision, "decision": "reject"}]) == ([[1, 2]], [])
+
+
+def test_one_newcomer_cannot_break_up_an_operator():
+    prints = rows(s1=[("merchant_key", "new"), ("chat_widget", "c")], s2=[("merchant_key", "k"), ("chat_widget", "c")],
+                  s3=[("merchant_key", "k"), ("chat_widget", "c")], s4=[("upi", "x"), ("chat_widget", "c")])
+    assert graph.link([1, 2, 3, 4], prints, STRENGTH)[0] == [[2, 3, 4]]
+
+
+def test_a_site_that_changes_its_merchant_account_stays_with_its_operator():
+    prints = rows(s1=[("merchant_key", "k1"), ("chat_widget", "c")], s2=[("merchant_key", "k2"), ("chat_widget", "c")])
+    assert graph.link([1, 2], prints, STRENGTH)[0] == []
+    earlier = {"site_id": 2, "type": "merchant_key", "value": "k1", "current": 0}
+    assert graph.link([1, 2], [*prints, earlier], STRENGTH)[0] == [[1, 2]]
+    assert graph.link([1, 2], [prints[0], earlier], STRENGTH)[0] == []  # an old key alone joins nothing
+
+
+def test_linking_does_not_depend_on_the_order_of_the_facts():
+    rnd = random.Random(3)
+    for _ in range(100):
+        prints = [{"site_id": s, "type": t, "value": rnd.choice("ab")} for s in range(1, 8) for t in rnd.sample(["merchant_key", "upi", "chat_widget", "analytics", "ip"], 2)]
+        want = graph.link(list(range(1, 8)), prints, STRENGTH)
+        rnd.shuffle(prints)
+        assert graph.link(list(range(1, 8)), prints, STRENGTH) == want
+
+
+def test_sample_settings_never_link_but_similar_payment_ids_do():
+    assert graph.link([1, 2], rows(s1=[("backend", "your-project-id")], s2=[("backend", "your-project-id")]), STRENGTH) == ([], [])
+    for real in (("backend", "your-loan-desk"), ("upi", "my-app@okdemo")):
+        assert graph.link([1, 2], rows(s1=[real], s2=[real]), STRENGTH)[0] == [[1, 2]]
+
+
+def test_new_site_with_another_account_is_shown_to_an_officer(store):
+    c = db.conn()
+    for i, (host, origin, k) in enumerate([("a.example", "complaint", "k1"), ("b.example", "complaint", "k1"), ("c.example", "watch", "k2"), ("d.example", "watch", "k3")], 1):
+        c.execute("INSERT INTO sites(id,host,domain,url,origin,state,created_at) VALUES(?,?,?,?,?,'done',?)", (i, host, host, "http://" + host, origin, db.now()))
+        for t, v in [("merchant_key", k), ("chat_widget", "c" if i < 4 else "other")]:
+            c.execute("INSERT INTO fingerprints(site_id,type,value,detail,source,first_seen,last_seen) VALUES(?,?,?,'','',?,?)", (i, t, v, db.now(), db.now()))
+    pipeline.refresh()
+    pipeline.refresh()
+    assert [(a["kind"], a["site_id"]) for a in db.rows("SELECT * FROM alerts")] == [("possible_match", 3)]
+    assert {i: r["possible"] for i, r in pipeline.records().items()} == {1: True, 2: False, 3: True, 4: False}
+
+
 def make(i, registrar="R", hosting="H", routes=(), credentials=False):
     return {"id": i, "host": f"s{i}", "registrar": registrar, "hosting": hosting, "routes": [{"kind": k, "provider": p, "value": v} for k, p, v in routes], "credentials": credentials}
 
@@ -185,6 +237,25 @@ def test_large_plan_falls_back_and_still_stops_everything():
     assert p["method"] == "greedy"
     assert p["steps"][-1]["total_stopped"] == 40
     assert len(p["steps"]) == 15
+
+
+def test_accuracy_counts_pairs_of_sites():
+    owners = {1: "x", 2: "x", 3: "y", 4: "x", 5: "z"}
+    assert accuracy.count(owners, [[1, 2, 3]], []) == {"right": 1, "wrong": 2, "missed": 2, "suggested": 0}
+    assert accuracy.count(owners, [[1, 2]], [{"a": 2, "b": 4}]) == {"right": 1, "wrong": 0, "missed": 2, "suggested": 2}
+    assert accuracy.count(owners, [], [{"a": 1, "b": 3}]) == {"right": 0, "wrong": 0, "missed": 3, "suggested": 0}
+    assert accuracy.percent(0, 0) is None
+
+
+def test_linking_is_no_less_accurate_than_before():
+    """Tighten these numbers when linking improves. Never loosen them to make a change pass."""
+    result = accuracy.measure()
+    assert result["total"]["right"] >= 9
+    assert result["total"]["wrong"] <= 1
+    assert result["total"]["missed"] <= 8
+    assert result["total"]["suggested"] >= 4
+    solved = {c["title"] for c in result["cases"] if not c["wrong"] and not c["missed"]}
+    assert solved >= {title for title, _, _ in accuracy.CASES[:4]}
 
 
 def test_operator_letters():

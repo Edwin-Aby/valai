@@ -1,5 +1,6 @@
 """Graph analyst: groups sites into operators and finds the fewest notices that stop each operator."""
 
+import re
 from collections import defaultdict
 from itertools import combinations
 
@@ -7,6 +8,11 @@ from . import db
 
 EXACT_LIMIT = 24  # try every combination up to this many candidates, otherwise go greedy
 EXACT_SIZE = 4
+# Strong identifiers are used in this order: accounts that receive money first, services a supplier could provide last.
+LINK_ORDER = ("merchant_key", "upi", "crypto", "bot_token", "backend", "bank_account", "chat_widget")
+# Settings copied from instructions and never filled in. They say nothing about who runs a site.
+SAMPLE = re.compile(r"_test_|placeholder|x{8,}|^(your|my|example|sample)-(firebase-)?(project|app)(-(id|name))?$", re.IGNORECASE)
+CODE_SETTINGS = ("merchant_key", "backend", "chat_widget", "analytics", "ad_pixel")
 
 
 class Groups:
@@ -34,7 +40,12 @@ class Groups:
 def link(site_ids, prints, strength, decisions=(), excluded=()):
     """Group sites. Strong shared identifiers join sites; weaker ones only suggest a possible link.
 
-    prints: rows with site_id, type, value. excluded: sites cleared as benign, whose identifiers are not
+    Two groups that take money through different merchant accounts are never joined by another identifier alone,
+    because a hired designer, a rented bank account or a copied page can put that identifier on both. They are
+    suggested to an officer instead, with conflict=True.
+
+    prints: rows with site_id, type, value, and current=0 for identifiers no longer on the site. Those never join
+    sites, but an earlier merchant key still counts as the site's own. excluded: sites cleared as benign, whose identifiers are not
     evidence of a scam operator (a phishing page often copies the real site's analytics ID).
     """
     excluded = set(excluded)
@@ -42,37 +53,62 @@ def link(site_ids, prints, strength, decisions=(), excluded=()):
     groups, by_print, honest = Groups(items), defaultdict(set), set()
     rejected = {(d["a"], d["b"]) for d in decisions if d["kind"] == "fingerprint" and d["decision"] == "reject"}
     pairs = {(int(d["a"]), int(d["b"])): d["decision"] for d in decisions if d["kind"] == "sites"}
+    accounts = defaultdict(set)  # merchant keys each site uses or used
     for p in prints:
         key = (p["type"], p["value"])
         if p["site_id"] in excluded:
-            honest.add(key)
+            if p.get("current", 1):
+                honest.add(key)
         elif p["site_id"] in groups.parent:
-            by_print[key].add(p["site_id"])
-    usable = {k: v for k, v in by_print.items() if len(v) > 1 and k not in honest and k not in rejected
-              and "_test_" not in k[1]}
-    for (kind, _), members in usable.items():
-        if strength.get(kind) == "strong":
-            first, *rest = sorted(members)
-            for other in rest:
-                groups.join(first, other)
+            if p.get("current", 1):
+                by_print[key].add(p["site_id"])
+            if p["type"] == "merchant_key":
+                accounts[p["site_id"]].add(key)
+
+    def evidence(key):
+        return key not in honest and key not in rejected and not (key[0] in CODE_SETTINGS and SAMPLE.search(key[1]))
+
+    usable = {k: v for k, v in by_print.items() if len(v) > 1 and evidence(k)}
+    accounts = defaultdict(set, {s: {k for k in keys if evidence(k)} for s, keys in accounts.items()})
+
+    def join(a, b):
+        both = accounts[groups.find(a)] | accounts[groups.find(b)]
+        groups.join(a, b)
+        accounts[groups.find(a)] = both
+
     for (a, b), decision in pairs.items():
         if decision == "approve" and a in groups.parent and b in groups.parent:
-            groups.join(a, b)
+            join(a, b)
+    shared, conflicts = defaultdict(set), set()
+    order = {kind: i for i, kind in enumerate(LINK_ORDER)}
+    for key in sorted((k for k in usable if strength.get(k[0]) == "strong"), key=lambda k: (order.get(k[0], len(order)), k)):
+        parts = defaultdict(list)
+        for s in sorted(usable[key]):
+            parts[groups.find(s)].append(s)
+        # The group with the most sites on this identifier keeps it, so one newcomer cannot break up an operator.
+        first, *rest = sorted(parts.values(), key=lambda p: (not accounts[groups.find(p[0])], -len(p), p))
+        for other in rest:
+            mine, theirs = accounts[groups.find(first[0])], accounts[groups.find(other[0])]
+            if key[0] != "merchant_key" and mine and theirs and not mine & theirs:
+                pair = tuple(sorted((first[0], other[0])))
+                shared[pair].add(key)
+                conflicts.add(pair)
+            else:
+                join(first[0], other[0])
 
-    shared = defaultdict(set)
     for key, members in usable.items():
         if strength.get(key[0]) in ("medium", "weak"):
             for a, b in combinations(sorted(members), 2):
                 shared[a, b].add(key)
     possible, seen = [], set()
-    for (a, b), keys in sorted(shared.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+    for (a, b), keys in sorted(shared.items(), key=lambda kv: (kv[0] not in conflicts, -len(kv[1]), kv[0])):
         roots = tuple(sorted((groups.find(a), groups.find(b))))
         enough = len({k for k, _ in keys}) >= 2 and any(strength.get(k) == "medium" for k, _ in keys)
-        if roots[0] == roots[1] or roots in seen or not enough:
+        if roots[0] == roots[1] or roots in seen or not (enough or (a, b) in conflicts):
             continue
         seen.add(roots)
         if pairs.get((a, b)) != "reject":
-            possible.append({"a": a, "b": b, "shared": [{"type": t, "value": v} for t, v in sorted(keys)]})
+            possible.append({"a": a, "b": b, "conflict": (a, b) in conflicts, "shared": [{"type": t, "value": v} for t, v in sorted(keys)]})
     return sorted((sorted(s) for s in groups.sets() if len(s) > 1), key=lambda s: (-len(s), s)), possible
 
 

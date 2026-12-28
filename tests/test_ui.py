@@ -95,6 +95,13 @@ def test_officer_journey(server):
         assert re.findall(r"\d+", page.locator(".answer").inner_text()) == ["50", "23", "3", "6", "23"]
         shot("overview")
 
+        # The accuracy check shows its cases
+        click("Measure linking accuracy")
+        expect(page.locator("#accuracy tbody tr")).to_have_count(14)
+        for width in (375, 1366):
+            page.set_viewport_size({"width": width, "height": 850})
+            assert page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") <= 0
+
         # Typed remarks survive; the evidence is visible
         go("sites")
         page.get_by_label("Search sites").fill("easy-emi")

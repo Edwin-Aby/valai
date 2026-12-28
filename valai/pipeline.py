@@ -22,11 +22,17 @@ WATCHED = {"ip": "IP address", "nameservers": "Nameservers", "registrar": "Regis
 _refresh_lock = threading.Lock()
 
 
+def possible_links():
+    """Pairs of sites the last refresh suggested to an officer."""
+    row = db.one("SELECT value FROM config WHERE key='possible_links'")
+    return json.loads(row["value"]) if row else []
+
+
 def records():
     """Everything known about each site, ready for the rules engine."""
-    out = {}
+    out, possible = {}, {i for x in possible_links() for i in (x["a"], x["b"])}
     for s in db.rows("SELECT * FROM sites"):
-        out[s["id"]] = {**s, "facts": None, "intel": {}, "payment": fingerprint.read({"pages": []}, {})[1], "history": [], "prints": [],
+        out[s["id"]] = {**s, "possible": s["id"] in possible, "facts": None, "intel": {}, "payment": fingerprint.read({"pages": []}, {})[1], "history": [], "prints": [],
                         "complaints": set(), "narratives": [], "flag_reviews": {}, "review": None,
                         "verdict": "benign" if s["state"] == "trusted" else None}
     for c in db.rows("SELECT id, site_id, at, outcome, intel FROM captures ORDER BY id"):
@@ -72,9 +78,9 @@ def refresh(lab=None):
     """Rebuild operators and scores from stored facts. Safe to call after any change."""
     with _refresh_lock:
         cfg, recs = rules(lab), records()
-        current = [p for r in recs.values() for p in r["prints"] if p["current"]]
+        prints = [p for r in recs.values() for p in r["prints"]]
         benign = [i for i, r in recs.items() if r["verdict"] == "benign"]
-        clusters, possible = graph.link(list(recs), current, cfg["link_strength"], db.rows("SELECT * FROM link_decisions"), benign)
+        clusters, possible = graph.link(list(recs), prints, cfg["link_strength"], db.rows("SELECT * FROM link_decisions"), benign)
         graph.assign_operators(clusters)
         for s in db.rows("SELECT id, operator_id FROM sites"):
             if s["id"] in recs:
@@ -95,6 +101,14 @@ def refresh(lab=None):
                     state = "a confirmed operator" if r["operator_id"] in confirmed else "an operator not yet confirmed"
                     db.alert("operator_match", f"New site by Operator {name}: {r['host']}",
                              f"Known operator, new site, no complaints yet. It shares strong fingerprints with {state}.", i)
+            for x in possible:
+                for i, other in ((x["a"], x["b"]), (x["b"], x["a"])):
+                    r, op = recs[i], recs[other]["operator_id"]
+                    if (x["conflict"] and r["origin"] == "watch" and op and not r["operator_id"]
+                            and not c.execute("SELECT 1 FROM alerts WHERE kind='possible_match' AND site_id=?", (i,)).fetchone()):
+                        db.alert("possible_match", f"New site may belong to Operator {graph.label(op)}: {r['host']}",
+                                 "It shares a strong fingerprint with that operator but takes money through a different merchant account. "
+                                 "An officer should decide under Possible links on the Operators page.", i)
 
 
 def trusted(domain, cfg):

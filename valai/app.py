@@ -304,8 +304,8 @@ def create_app(lab=None):
 
     # Sites ---------------------------------------------------------------------------------------------------
     def shown(r):
-        """Sites found by the watch stay hidden unless they belong to a known operator."""
-        return r["origin"] != "watch" or r["operator_id"] or r["review"]
+        """Sites found by the watch stay hidden unless they belong, or may belong, to a known operator."""
+        return r["origin"] != "watch" or r["operator_id"] or r["review"] or r["possible"]
 
     def intelligence_status(r):
         found = {e["status"] for e in db.rows("SELECT status FROM intel_entries WHERE value IN (?,?)", r["domain"], r["host"])}
@@ -465,10 +465,9 @@ def create_app(lab=None):
                 if r["operator_id"] and p["current"] and strength.get(p["type"]) in ("strong", "medium"):
                     links.setdefault((r["operator_id"], p["type"], p["value"]), {"detail": p["detail"], "sites": []})["sites"].append(r["id"])
         rejected = {(d["a"], d["b"]) for d in decisions if d["kind"] == "fingerprint" and d["decision"] == "reject"}
-        possible = json.loads((db.one("SELECT value FROM config WHERE key='possible_links'") or {"value": "[]"})["value"])
         return {"operators": operator_list(list(recs.values())), "sites": [summary(r) for r in recs.values() if shown(r)],
                 "links": [{"operator_id": o, "type": t, "value": v, "strength": strength[t], "rejected": (t, v) in rejected, **x} for (o, t, v), x in links.items() if len(x["sites"]) > 1],
-                "possible": possible, "decisions": decisions, "kinds": reports.KINDS}
+                "possible": pipeline.possible_links(), "decisions": decisions, "kinds": reports.KINDS}
 
     @app.post("/api/operators/{operator_id}/confirm")
     def confirm(operator_id: int, body: Remarks, user: User):
@@ -666,7 +665,12 @@ def create_app(lab=None):
 
     # Demo ----------------------------------------------------------------------------------------------------
     if lab:
+        from lab.accuracy import measure
         from lab.complaints import write
+
+        @app.get("/api/demo/accuracy")
+        def demo_accuracy(_: User):
+            return measure()
 
         @app.post("/api/demo/sheet")
         def demo_sheet(user: User):

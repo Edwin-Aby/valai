@@ -174,6 +174,13 @@ def test_exports_hold_every_required_field(patrol):
     assert len(patrol.get("/api/export/csv").text.splitlines()) >= len(rows)
 
 
+def test_accuracy_check_leaves_the_case_alone(patrol):
+    before = by_host(patrol)
+    result = get(patrol, "/demo/accuracy")
+    assert result["total"]["right"] == sum(c["right"] for c in result["cases"]) > 0
+    assert by_host(patrol) == before
+
+
 def test_platform_notice_for_a_social_account(patrol):
     body = {"handle_type": "telegram", "handle": "nila_profit_demo", "category": "investment"}
     assert patrol.post("/api/notices", json=body).status_code == 200
@@ -189,7 +196,7 @@ def test_unsafe_addresses_cannot_be_added(patrol, url):
 def test_access_rules(patrol):
     from fastapi.testclient import TestClient
     outsider = TestClient(patrol.app, headers={"X-VALAI": "1"})
-    for path in ("/sites", "/complaints", "/operators", "/notices", "/audit", "/rules", "/export/csv", "/status", "/evidence/abc", "/indicators"):
+    for path in ("/sites", "/complaints", "/operators", "/notices", "/audit", "/rules", "/export/csv", "/status", "/evidence/abc", "/indicators", "/demo/accuracy"):
         assert outsider.get("/api" + path).status_code == 401, path
     assert outsider.post("/api/setup", json={"username": "second", "password": PASSWORD}).status_code == 409
     assert TestClient(patrol.app).post("/api/login", json={"username": "chief", "password": PASSWORD}).status_code == 403
