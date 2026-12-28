@@ -620,6 +620,21 @@ def create_app(lab=None):
     def alerts(_: User):
         return db.rows("SELECT a.*, s.host FROM alerts a LEFT JOIN sites s ON s.id=a.site_id ORDER BY a.id DESC LIMIT 300")
 
+    @app.get("/api/watch")
+    def last_watch(_: User):
+        """The names chosen in the last look for new sites, why, and what each visit showed."""
+        last = pipeline.watch_round()
+        if not last:
+            return None
+        now = {s["host"]: s for s in db.rows("SELECT id, host, operator_id, state FROM sites WHERE origin='watch'")}
+        possible = {i for x in pipeline.possible_links() for i in (x["a"], x["b"])}
+        for x in last["visited"]:
+            s = now.get(x["host"], {})
+            x["site_id"], x["checked"] = s.get("id"), s.get("state") != "queued"
+            x["operator"] = graph.label(s["operator_id"]) if s.get("operator_id") else None
+            x["possible"] = s.get("id") in possible
+        return {**last, "waiting": len(last["waiting"])}
+
     @app.post("/api/alerts/seen")
     def alerts_seen(user: User):
         db.conn().execute("UPDATE alerts SET seen_by=? WHERE seen_by IS NULL", (user["username"],))

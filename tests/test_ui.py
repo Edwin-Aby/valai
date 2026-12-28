@@ -141,7 +141,7 @@ def test_officer_journey(server):
         toast("Decisions saved")
         expect(page.get_by_role("button", name="Draft notice").first).to_be_enabled()
         if SHOTS:
-            page.locator(".plan").scroll_into_view_if_needed()
+            page.locator(".plan").last.scroll_into_view_if_needed()
         shot("plan")
         for n in range(2):
             go("operators")
@@ -167,6 +167,8 @@ def test_officer_journey(server):
         expect(page.locator("#alert-count")).to_have_text("2", timeout=60000)
         go("alerts")
         expect(page.locator("main")).to_contain_text("a confirmed operator")
+        page.get_by_text("See the names and why they were chosen").click()
+        expect(page.locator("#round tbody tr").first).to_contain_text("Operator A")
         shot("alerts")
 
         # An unclear website name is settled by the officer

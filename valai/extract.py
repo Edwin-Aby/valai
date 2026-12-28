@@ -1,13 +1,14 @@
 """Finds cyber indicators in complaint text. Deterministic; the local LLM only adds to this (see llm.py)."""
 
 import re
+from functools import lru_cache
 
 import tldextract
 
 from .spelling import CHAR, SPELLED, refang, site_name
 
 # Bundled public-suffix snapshot only: never fetch the list, so the app works offline.
-_suffix = tldextract.TLDExtract(suffix_list_urls=(), extra_suffixes=("example",), cache_dir=None)
+_suffix = lru_cache(10_000)(tldextract.TLDExtract(suffix_list_urls=(), extra_suffixes=("example",), cache_dir=None))
 
 PLATFORMS = {
     "instagram.com": "instagram", "facebook.com": "facebook", "fb.com": "facebook", "fb.me": "facebook",
@@ -176,6 +177,7 @@ def distance(a, b):
     return prev[-1]
 
 
+@lru_cache(10_000)
 def skeleton(label):
     """Collapse look-alike characters and separators."""
     label = label.lower().replace("rn", "m").replace("vv", "w")

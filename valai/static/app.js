@@ -379,10 +379,20 @@ async function notices(root) {
   }; });
 }
 
+/** The names picked in the last look for new sites, with the clue behind each choice. */
+function watchCard(w) {
+  if (!w) return '';
+  const result = x => !x.checked ? tag('Not visited yet') : x.operator ? `<a href="#/sites/${x.site_id}">${tag(`Operator ${x.operator}`, 'Critical')}</a>` : x.possible ? `<a href="#/sites/${x.site_id}">${tag('Possible link', 'Medium')}</a>` : 'No match';
+  const rows = [...w.visited].sort((a, b) => Boolean(b.operator || b.possible) - Boolean(a.operator || a.possible));
+  return `<section class="card" id="round"><h2>Last look for new sites</h2><div class="answer"><div><strong>${w.new.toLocaleString()}</strong>new names</div><div><strong>${w.visited.length}</strong>chosen to visit</div><div><strong>${w.waiting}</strong>waiting for the next look</div></div>
+    <p></p><p class="soft">VALAI cannot visit every new site, so it starts with the names that look most like known scams. ${when(w.at)}. A clue in a name is only a reason to look. It is not evidence.</p>
+    ${rows.length ? `<details><summary>See the names and why they were chosen</summary><div class="scroll"><table><thead><tr><th>Name and reason<th>Result</thead><tbody>${rows.map(x => `<tr><td>${esc(x.host)}<br><span class="soft">${x.reasons.map(esc).join('<br>') || 'No clue in the name. It filled a free place.'}</span><td>${result(x)}</tr>`).join('')}</tbody></table></div></details>` : ''}</section>`;
+}
+
 async function alerts(root) {
-  const items = await api('/alerts');
+  const [items, round] = await Promise.all([api('/alerts'), api('/watch')]);
   root.innerHTML = `${head('Alerts', 'New sites by known operators, and changes on sites VALAI has visited before.', `<button id="monitor">Re-check monitored sites</button><button id="watch">Look for new sites</button>${items.some(a => !a.seen_by) ? '<button class="primary" id="seen">Mark all as read</button>' : ''}`)}${job}
-    ${items.map(a => `<section class="card ${a.seen_by ? '' : 'job'}"><h2>${a.site_id ? `<a href="#/sites/${a.site_id}">${esc(a.title)}</a>` : esc(a.title)}</h2><p class="wrap">${esc(a.detail).replaceAll('\n', '<br>')}</p><p class="soft">${when(a.at)}${a.seen_by ? `, read by ${esc(a.seen_by)}` : ''}</p></section>`).join('') || '<section class="card empty"><h2>No alerts</h2><p>VALAI re-checks confirmed sites and watches for new ones while it is running.</p></section>'}`;
+    ${items.map(a => `<section class="card ${a.seen_by ? '' : 'job'}"><h2>${a.site_id ? `<a href="#/sites/${a.site_id}">${esc(a.title)}</a>` : esc(a.title)}</h2><p class="wrap">${esc(a.detail).replaceAll('\n', '<br>')}</p><p class="soft">${when(a.at)}${a.seen_by ? `, read by ${esc(a.seen_by)}` : ''}</p></section>`).join('') || '<section class="card empty"><h2>No alerts</h2><p>VALAI re-checks confirmed sites and watches for new ones while it is running.</p></section>'}${watchCard(round)}`;
   root.querySelector('#monitor').onclick = async e => { if (await act(e.target, () => post('/jobs/monitor'), 'Re-check started.')) poll(); };
   root.querySelector('#watch').onclick = async e => { if (await act(e.target, () => post('/jobs/watch'), 'Looking for new sites by known operators.')) poll(); };
   root.querySelector('#seen')?.addEventListener('click', async e => { if (await act(e.target, () => post('/alerts/seen'))) { await poll(); reload(); } });

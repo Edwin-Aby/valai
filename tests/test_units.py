@@ -12,7 +12,7 @@ import pytest
 from openpyxl import load_workbook
 from pydantic import ValidationError
 
-from lab import accuracy, reading
+from lab import accuracy, newnames, reading
 from lab.complaints import HEADERS, build
 from valai import (
     assess,
@@ -27,6 +27,7 @@ from valai import (
     pipeline,
     proxy,
     reports,
+    watch,
 )
 
 
@@ -359,6 +360,56 @@ def test_rdap_parsing():
     out = intel.parse_rdap({"events": [{"eventAction": "registration", "eventDate": "2026-01-01T00:00:00Z"}], "nameservers": [{"ldhName": "NS1.X.COM"}],
                             "entities": [{"roles": ["registrar"], "vcardArray": card, "entities": [{"roles": ["abuse"], "vcardArray": card}]}]})
     assert (out["registrar"], out["abuse_email"], out["nameservers"], out["private"]) == ("Name Co", "abuse@name.co", ["ns1.x.com"], True)
+
+
+def chooser():
+    return watch.Chooser(config.DEFAULTS, ["quickrupee-1.com", "nila-loan.com", "nila-cash.com"])
+
+
+@pytest.mark.parametrize(("host", "clue"), [
+    ("quickrupee-9.in", "Almost the same name as quickrupee-1.com"), ("nila-traders.com", "Word used by known operators: nila"),
+    ("free-emi.com", "Word common in scams: emi"), ("workfromhome.in", "Word common in scams: work from home")])
+def test_a_name_is_chosen_for_a_stated_reason(host, clue):
+    score, reasons = chooser().judge(host)
+    assert score > 0
+    assert any(r.startswith(clue) for r in reasons)
+
+
+@pytest.mark.parametrize("host", ["sloane-interiors.com", "emirates-tailors.com", "madurai-bakery.com", "quickrupee-1.com"])
+def test_ordinary_names_carry_no_false_clue(host):
+    assert not [r for r in chooser().judge(host)[1] if "loan" in r or "emi" in r or "Almost" in r]
+
+
+def test_likeliest_names_are_visited_first_and_the_rest_wait():
+    names = dict.fromkeys(["plain.com", "a.loan-emi.com", "b.loan-emi.com", "quickrupee-2.com", "job-one.com"], "feed")
+    visit, waiting = watch.choose(names, 2, chooser())
+    assert [x["host"] for x in visit] == ["quickrupee-2.com", "a.loan-emi.com"]
+    assert [x["host"] for x in waiting] == ["b.loan-emi.com", "job-one.com"]  # one place per website, and no clue means no waiting
+    assert "plain.com" in [x["host"] for x in watch.choose(names, 4, chooser())[0]]  # free places are still used
+
+
+def test_choosing_new_names_is_no_worse_than_before():
+    """Tighten these numbers when choosing improves. Never loosen them to make a change pass."""
+    r = newnames.measure()
+    assert r["chosen"] >= 21
+    assert [group for group, missed in r["missed"].items() if missed] == ["gives no hint"]
+
+
+def test_names_left_waiting_are_visited_next_time(store, monkeypatch):
+    visited = []
+
+    async def scan(self, ids):
+        visited.append([r["host"] for r in db.rows("SELECT host FROM sites ORDER BY id") if r["host"]][-len(ids):])
+
+    monkeypatch.setattr(pipeline.Patrol, "_scan", scan)
+    rules = config.load()
+    rules["watch"]["max_new_domains"], rules["internet"] = 1, False
+    config.save(rules, "t")
+    waiting = [{"host": h, "source": "feed"} for h in ("job-one.example", "loan-emi.example", "real-loan.com")]
+    db.conn().execute("INSERT INTO config(key,value) VALUES('watch_round',?)", (json.dumps({"waiting": waiting}),))
+    for _ in range(3):
+        asyncio.run(pipeline.Patrol()._watch())
+    assert visited == [["loan-emi.example"], ["job-one.example"]]  # never twice, and nothing real while internet access is off
 
 
 def test_feed_formats():

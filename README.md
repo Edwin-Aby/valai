@@ -32,7 +32,7 @@ For real complaint sheets, leave out `--demo`. Real and demo data are kept in se
 2. **Operators**: Operator A has 11 sites. The graph shows the merchant key and chat account they share. Choose any two sites to see, in plain sentences, the chain that links them and what would break it.
 3. **Takedown plan**: a notice to one payment gateway stops 9 sites, and a second to a UPI provider stops the other 2.
 4. Press **Confirm operator**, tick and accept the sites, then draft and approve the notices. Download them as Word or PDF.
-5. **Overview, Put a new Operator A site online**: VALAI finds it and raises an alert **before anyone has complained**.
+5. **Overview, Put a new Operator A site online**: VALAI picks 25 names from about 3,000 invented ones, finds it, and raises an alert **before anyone has complained**. **Alerts** shows why each name was picked.
 6. **Overview, Change a payment ID**: VALAI spots the new UPI ID and server on an Operator B site.
 7. **Evidence log, Check integrity**: every screenshot and log entry is checked against its hash.
 
@@ -98,7 +98,7 @@ Python, FastAPI, SQLite, Playwright and plain JavaScript. Nothing goes to a clou
 - A site name written as several words, such as "quick rupee dot com", or in Tamil letters is never guessed. It is not visited until an officer confirms the address. A name typed as "quick rupee.com" is still read as `rupee.com`, so officers should compare each site with the complaint text shown beside it.
 - On 16 invented messy sentences kept aside as a test, VALAI finds 10 of 13 details, asks an officer about the other 3, and adds none that are wrong. Real complaints are messier. Run `uv run python -m lab.reading` to see each one.
 - The local AI was tried with Gemma 4 E4B on 7 demo pages. It told the 6 scam pages from the honest shop, though it sometimes chose a neighbouring category, such as phishing for a fake bank. It took about 10 to 13 seconds a page on a 4 GB graphics card.
-- Finding brand-new sites on the real internet needs a certificate-transparency feed, added under Settings. Without one, only look-alike checks are available.
+- Finding brand-new sites on the real internet needs a certificate-transparency feed, added under Settings. Without one, only look-alike checks are available. VALAI visits at most 25 new names per round, picked by clues in the name. On 3,044 invented names it visits 21 of the 26 scams, where taking the first 25 finds none. It misses the 5 whose names give no hint. The list and the rule have the same author, so real lists will be harder. Run `uv run python -m lab.newnames` to see it.
 - **Notices need a legal check before use.** The time limit under Rule 3(1)(d) [was cut from 36 to 3 hours in February 2026](https://www.deccanherald.com/india/india-cuts-timeline-to-remove-unlawful-content-from-36-hours-to-3-hours-4102314), and the signing officer must be authorised. High Courts differ on freezing bank accounts without a magistrate ([Bombay](https://www.livelaw.in/amp/high-court/bombay-high-court/bombay-high-court-ruling-freezing-of-bank-accounts-and-section-106-bnss-310931), [Karnataka](https://www.livelaw.in/high-court/karnataka-high-court/karnataka-high-court-rules-debit-freeze-require-prior-magistrate-approval-545521)), so VALAI never asks for a freeze.
 
 This is an independent hackathon prototype, not an official Tamil Nadu Police product.
@@ -109,7 +109,7 @@ This is an independent hackathon prototype, not an official Tamil Nadu Police pr
 uv run pytest
 ```
 
-This runs 132 tests. They cover the rules, the whole pipeline against the synthetic sites in a real browser, and a click-through of the officer's journey at phone, tablet and desktop widths. The takedown planner is checked against an independent brute-force search on 150 random operators.
+This runs 143 tests. They cover the rules, the whole pipeline against the synthetic sites in a real browser, and a click-through of the officer's journey at phone, tablet and desktop widths. The takedown planner is checked against an independent brute-force search on 150 random operators.
 
 | Folder | Contents |
 |---|---|

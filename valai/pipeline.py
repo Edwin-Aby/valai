@@ -13,11 +13,12 @@ from urllib.parse import urlsplit
 import httpx
 from playwright.async_api import async_playwright
 
-from . import assess, capture, config, db, fingerprint, graph, ingest, intel, llm
+from . import assess, capture, config, db, fingerprint, graph, ingest, intel, llm, watch
 from .extract import extract, split_host
 from .proxy import LAB_SUFFIX, GuardProxy
 
 PARALLEL = 4
+MAX_WAITING = 500  # names kept for the next look for new sites
 WATCHED = {"ip": "IP address", "nameservers": "Nameservers", "registrar": "Registrar", "hosting": "Hosting provider"}
 _refresh_lock = threading.Lock()
 
@@ -200,6 +201,12 @@ def changes(before, after):
         if sa and sb and len(sa & sb) / len(sa | sb) < 0.7:
             out.append("Page text changed substantially")
     return out
+
+
+def watch_round():
+    """What the last look for new sites listed, chose and left waiting. None before the first one."""
+    row = db.one("SELECT value FROM config WHERE key='watch_round'")
+    return json.loads(row["value"]) if row else None
 
 
 def variants(domain):
@@ -421,16 +428,21 @@ class Patrol:
                     names = variants(s["domain"])
                     live = await asyncio.gather(*(asyncio.to_thread(intel.resolves, n) for n in names))
                     fresh.update({n: f"Look-alike of {s['domain']}" for n, up in zip(names, live, strict=True) if up})
-        ids = []
-        for host, source in fresh.items():
-            if len(ids) >= cfg["watch"]["max_new_domains"]:
-                break
-            if db.one("SELECT 1 FROM watch_seen WHERE domain=?", host) or db.one("SELECT 1 FROM sites WHERE host=?", host):
-                continue
-            db.conn().execute("INSERT INTO watch_seen(domain,at) VALUES(?,?)", (host, db.now()))
-            if (site_id := add_site(host, None, "watch", source, cfg)) and db.one("SELECT 1 FROM sites WHERE id=? AND state='queued'", site_id):
-                ids.append(site_id)
-        db.step("Watch", f"{len(ids)} new domain(s) to check")
+        # Names with a clue that did not fit into the last round; a live list may no longer show them.
+        for x in (watch_round() or {}).get("waiting", []):
+            if cfg["internet"] or x["host"].endswith(LAB_SUFFIX):
+                fresh.setdefault(x["host"], x["source"])
+        seen = {r["domain"] for r in db.rows("SELECT domain FROM watch_seen UNION SELECT host FROM sites")}
+        new = {h: s for h, s in fresh.items() if h not in seen and not trusted(split_host(h), cfg)}
+        known = [r["domain"] for r in db.rows("SELECT DISTINCT domain FROM sites WHERE operator_id IS NOT NULL")]
+        visit, waiting = watch.choose(new, cfg["watch"]["max_new_domains"], watch.Chooser(cfg, known))
+        with db.tx() as c:
+            c.executemany("INSERT INTO watch_seen(domain,at) VALUES(?,?)", [(x["host"], db.now()) for x in visit])
+            ids = [add_site(x["host"], None, "watch", x["source"], cfg) for x in visit]
+            c.execute("INSERT INTO config(key,value) VALUES('watch_round',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                      (json.dumps({"at": db.now(), "listed": len(fresh), "new": len(new), "visited": visit,
+                                   "waiting": waiting[:MAX_WAITING]}, ensure_ascii=False),))
+        db.step("Watch", f"{len(new)} new name(s). Visiting {len(ids)}, the likeliest first")
         if ids:
             await self._scan(ids)
 

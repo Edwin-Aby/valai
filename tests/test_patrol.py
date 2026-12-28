@@ -147,7 +147,13 @@ def test_watch_flags_a_new_site_with_no_complaints(patrol):
     alert = next(a for a in get(patrol, "/alerts") if a["kind"] == "operator_match")
     assert host in alert["title"]
     assert "a confirmed operator" in alert["detail"]
-    assert "madurai-bakery.example" not in by_host(patrol)
+    last = get(patrol, "/watch")
+    assert last["new"] > 3000
+    assert len(last["visited"]) == 25
+    assert next(x for x in last["visited"] if x["host"] == host)["operator"] == "A"
+    others = {x["host"] for x in last["visited"]} - {host}
+    assert not [x for x in last["visited"] if x["host"] != host and (x["operator"] or x["possible"])]
+    assert not others & set(by_host(patrol))  # visited, but shown nowhere as a suspect
 
 
 def test_changed_payment_and_server_raise_an_alert(patrol):
@@ -206,7 +212,7 @@ def test_unsafe_addresses_cannot_be_added(patrol, url):
 def test_access_rules(patrol):
     from fastapi.testclient import TestClient
     outsider = TestClient(patrol.app, headers={"X-VALAI": "1"})
-    for path in ("/sites", "/complaints", "/operators", "/notices", "/audit", "/rules", "/export/csv", "/status", "/evidence/abc", "/indicators", "/unclear", "/links/explain?a=1&b=2", "/demo/accuracy"):
+    for path in ("/sites", "/complaints", "/operators", "/notices", "/audit", "/rules", "/export/csv", "/status", "/evidence/abc", "/indicators", "/unclear", "/watch", "/links/explain?a=1&b=2", "/demo/accuracy"):
         assert outsider.get("/api" + path).status_code == 401, path
     assert outsider.post("/api/setup", json={"username": "second", "password": PASSWORD}).status_code == 409
     assert TestClient(patrol.app).post("/api/login", json={"username": "chief", "password": PASSWORD}).status_code == 403

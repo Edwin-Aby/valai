@@ -221,9 +221,22 @@ VALAI never sends anything. After the signed letter goes out by official channel
 **File:** [`valai/pipeline.py`](../valai/pipeline.py), class `Patrol`
 
 - **Re-check.** Sites confirmed as fraud are visited again every 24 hours, and an alert shows what changed.
-- **Watch.** Every 6 hours VALAI reads lists of new domains and visits a limited number of them. If one carries a known operator's fingerprint, it raises an alert, even before anyone has complained. If that site uses a different merchant account, the alert says it *may* belong to the operator. The demo has a pretend list. The real internet needs a real one, which is not connected yet.
+- **Watch.** Every 6 hours VALAI reads lists of new domains and visits up to 25 of them, the likeliest first. If one carries a known operator's fingerprint, it raises an alert, even before anyone has complained. If that site uses a different merchant account, the alert says it *may* belong to the operator. The demo has a pretend list. The real internet needs a real one, which is not connected yet.
 
 Both run only while VALAI is running.
+
+**Which 25?** ([`valai/watch.py`](../valai/watch.py), class `Chooser`) Almost every new website gets a security certificate, and each certificate is written into a public log. So new scam sites can be seen there early, but among a huge number of honest ones. VALAI has to choose from the name alone:
+
+| Clue in the name | Points | Example |
+|---|---|---|
+| Imitates a protected name | 5 | `rnarina-bank` |
+| Almost the same as a known operator's site | 5 | `quickrupee-3` |
+| A word common in scams, at most two counted | 2 each | `crypto-profit-now` |
+| A word known operators have used more than once | 1 | `nila-...` |
+
+It sorts by points and visits from the top. Names with a clue that do not fit wait for the next round. This is called **triage**: like a hospital, it cannot see everyone at once, so it decides who goes first. A clue only earns a visit. Whether a site belongs to an operator is still decided by its fingerprint.
+
+**Does it work?** On a pretend list of 3,044 names with 26 scams ([`lab/newnames.py`](../lab/newnames.py)), taking the first 25 finds 0 scams. Choosing finds 21. The other 4 visits go to honest names such as `trichy-home-loans`, and the 5 scams it misses have names that give no hint, such as `blue-lotus-desk`. The same person invented the list and the rule, so expect less on real names.
 
 ## How accurate is the linking?
 
@@ -269,7 +282,7 @@ Start VALAI with `uv run python -m valai --demo`, create an account, and load th
 
 1. **See why linking matters.** Open **Operators**, choose **Operator A**, and find *Chat widget account* under *Evidence for each link*. Press **Not evidence**. The 11 sites split into 9 and 2. Then press **Undo** under *Link decisions*.
 2. **See a score change.** Open `rapidcash-loans.example` under **Sites** and press **Reject** on the top red flag. The score drops. Press **Undo**.
-3. **See the watch work.** On **Overview**, press **Put a new Operator A site online** and wait for the alert.
+3. **See the watch work.** On **Overview**, press **Put a new Operator A site online** and wait for the alert. Then open *See the names and why they were chosen* at the bottom of **Alerts**.
 4. **Measure the linking.** At the bottom of **Overview**, press **Measure linking accuracy** and look at which cases go wrong.
 5. **Settle an unclear name.** On **Overview**, press **Add 4 messy complaints**, then open **Complaints**. Two are read without help. Two ask you which website is meant.
 6. **Follow a chain.** On **Operators**, under *Why are two sites linked?*, choose `kaasu-now.example` and `securepay-desk.example`. Which step would you check first?
@@ -279,5 +292,6 @@ Start VALAI with `uv run python -m valai --demo`, create an account, and load th
 - **Its real-world accuracy is unknown.** It has only been measured on invented data.
 - **It misses sites that share nothing.** An operator with a new account for every site will not be linked.
 - **It can link too much.** When no merchant accounts conflict, one shared strong identifier is enough to join sites, even if it belongs to an innocent supplier. An officer has to notice and reject it.
+- **It overlooks new scam sites with ordinary names.** The watch chooses by name, so `blue-lotus-desk` is unlikely to be visited until someone complains.
 - **It can misread messy text.** "quick rupee.com", with a real dot, is still read as `rupee.com`. Spellings nobody has thought of yet will be missed.
 - **Notices need a legal check** before any real use.

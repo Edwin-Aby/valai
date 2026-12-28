@@ -93,8 +93,6 @@ def build_sites():
     }
 
 
-# Domains that appear in the demo certificate feed but are ordinary new businesses.
-NOISE = ["madurai-bakery.example", "kovai-cycles.example", "nellai-tutors.example"]
 LAUNCH = [
     ("cash-sakthi-loan.example", site("A", "loan", "Cash Sakthi", registrar="ZenNames Demo", host="HostNest Demo", ip="203.0.113.10", days=0, pay="gateway", phone="6500000019")),
     ("rupee-rocket-loan.example", site("A", "loan", "Rupee Rocket", registrar="WebLease Demo", host="CloudRiver Demo", ip="203.0.113.20", days=0, pay="gateway", phone="6500000018")),
@@ -136,7 +134,9 @@ class Lab:
 
     def __init__(self):
         self.sites = build_sites()
-        self.feed = list(NOISE)
+        from lab.newnames import build
+        self.new_names = set(build())  # registered, but nothing on them yet
+        self.feed = list(build())
         self.launched = 0
         self.started = datetime.now(UTC)
         lab = self
@@ -162,15 +162,15 @@ class Lab:
         return f"http://127.0.0.1:{self.port}/ct-feed"
 
     def knows(self, host):
-        return host.removeprefix("www.") in self.sites or host in NOISE
+        return host.removeprefix("www.") in self.sites or host in self.new_names
 
     def registry(self, domain):
         """Public registration facts for a lab domain, or None when it is not registered."""
         s = self.sites.get(domain)
         if not s:
-            if domain not in NOISE:
+            if domain not in self.new_names:
                 return None
-            s = site(None, "noise", "", registrar="DomainBay Demo", host="HostNest Demo", ip="203.0.113.10", days=1)
+            s = site(None, "noise", "", registrar="DomainBay Demo", host="Parking Demo", ip="192.0.2.77", days=1)
         created = self.started - timedelta(days=s["days"], hours=1)
         slug = "".join(c for c in s["registrar"].lower().split()[0] if c.isalnum())
         host = "".join(c for c in s["host"].lower().split()[0] if c.isalnum())
@@ -188,7 +188,7 @@ class Lab:
 
     # Demo controls -------------------------------------------------------------------------------------------
     def launch(self):
-        """Put a new Operator A site online. It appears in the certificate feed and in no complaint."""
+        """Put a new Operator A site online. It appears last in the certificate feed and in no complaint."""
         if self.launched >= len(LAUNCH):
             return None
         host, s = LAUNCH[self.launched]
@@ -214,9 +214,9 @@ class Lab:
         status, headers, kind = 200, {}, "text/html; charset=utf-8"
         if path == "/ct-feed":
             body, kind = json.dumps(self.feed), "application/json"
-        elif s is None and host in NOISE:
+        elif s is None and host in self.new_names:
             name = host.split(".")[0].replace("-", " ").title()
-            body = f"<title>{name}</title><h1>{name}</h1><p>Opening soon. Visit our store in town for fresh stock every morning.</p>"
+            body = f"<title>{name}</title><h1>{name}</h1><p>Opening soon. There is nothing on this pretend site yet.</p>"
         elif s is None:
             status, body = 404, "Not found"
         elif s["mode"] == "redirect":
