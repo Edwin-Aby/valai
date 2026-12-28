@@ -147,6 +147,31 @@ def add_indicators(complaint_id, items, cfg):
     return added
 
 
+def unclear_sites():
+    """Website names an officer still has to settle, each with the known site it most likely means."""
+    known = {h["host"].replace("-", ""): h["host"] for h in db.rows("SELECT host FROM sites WHERE origin!='watch' ORDER BY id DESC")}
+    rows = db.rows("SELECT i.value, MIN(i.context) context, COUNT(*) complaints, GROUP_CONCAT(c.ref, ', ') refs FROM indicators i "
+                   "JOIN complaints c ON c.id=i.complaint_id WHERE i.type='unclear_site' GROUP BY i.value ORDER BY complaints DESC, MIN(i.id)")
+    return [{**r, "known": known.get(r["value"])} for r in rows]
+
+
+def settle_site(value, address, actor, cfg):
+    """Record what an officer decided an unclear name means. address: indicators for the website, or [] for none.
+
+    Returns the site's id, or None. Raises LookupError when the name is not waiting for a decision.
+    """
+    with db.tx() as c:
+        rows = db.rows("SELECT id, complaint_id, context FROM indicators WHERE type='unclear_site' AND value=?", value)
+        if not rows:
+            raise LookupError(value)
+        for r in rows:
+            c.execute("DELETE FROM indicators WHERE id=?", (r["id"],))
+            add_indicators(r["complaint_id"], [{**a, "context": r["context"], "method": "officer"} for a in address], cfg)
+        host = next((a["value"] for a in address if a["type"] == "domain"), None)
+        db.audit(actor, "site_name_settled", written=value, website=host or "none", complaints=len(rows))
+    return db.one("SELECT id FROM sites WHERE host=?", host)["id"] if host else None
+
+
 def changes(before, after):
     """Describe what changed between two captures of one site."""
     a, b, out = before["intel"], after["intel"], []
@@ -270,8 +295,8 @@ class Patrol:
         db.step("Graph analyst", f"{n['s']} sites belong to {n['n']} operators")
 
     async def _read_with_ai(self, cfg, model):
-        """Send only complaints where patterns found no website but the story mentions one."""
-        todo = db.rows("SELECT id, ref, narrative FROM complaints c WHERE NOT EXISTS (SELECT 1 FROM indicators i WHERE i.complaint_id=c.id AND (i.site_id IS NOT NULL OR i.method='local AI'))")
+        """Send only complaints where patterns found no website, clear or unclear, but the story mentions one."""
+        todo = db.rows("SELECT id, ref, narrative FROM complaints c WHERE NOT EXISTS (SELECT 1 FROM indicators i WHERE i.complaint_id=c.id AND (i.site_id IS NOT NULL OR i.method='local AI' OR i.type='unclear_site'))")
         todo = [c for c in todo if re.search(r"web|site|link|\bapp\b|page|online|dot|insta|telegram|இணைய|தளம்", c["narrative"], re.IGNORECASE)][:50]
         for c in todo:
             items = await asyncio.to_thread(llm.read_complaint, cfg["llm"], model, c["narrative"])

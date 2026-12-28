@@ -158,17 +158,18 @@ async function overview(root) {
   }
   const max = Math.max(1, ...Object.values(d.levels));
   root.innerHTML = `${head('Overview', 'From scam websites to scam operators.', `${importButtons()}<button id="watch">Look for new sites</button>`)}${job}
-    <section class="card"><div class="answer"><div><strong>${d.complaints}</strong>complaints</div><div><strong>${d.linked}</strong>linked scam sites</div><div><strong>${d.operators.length}</strong>${d.operators.length === 1 ? 'operator' : 'operators'}</div>${d.linked ? `<div><strong>${d.notices_planned}</strong>notices needed instead of ${d.linked}</div>` : ''}</div></section>
+    <section class="card"><div class="answer"><div><strong>${d.complaints}</strong>complaints</div><div><strong>${d.linked}</strong>linked scam sites</div><div><strong>${d.operators.length}</strong>${d.operators.length === 1 ? 'operator' : 'operators'}</div>${d.linked ? `<div><strong>${d.notices_planned}</strong>notices needed instead of ${d.linked}</div>` : ''}</div>${d.unclear ? `<p></p><p><a href="#/complaints">${plural(d.unclear, 'website name')} in the complaints ${d.unclear === 1 ? 'needs' : 'need'} an officer</a></p>` : ''}</section>
     <div class="grid"><section class="card"><h2>Operators</h2>${d.operators.length ? `<div class="scroll"><table><thead><tr><th>Operator<th class="num">Sites<th class="num">Complaints<th class="num">Notices<th>Status</thead><tbody>${d.operators.map(o => `<tr><td><a href="#/operators/${o.id}">Operator ${esc(o.label)}</a><td class="num">${o.size}<td class="num">${o.complaints}<td class="num">${o.plan.steps.length}<td>${tag(o.confirmed_at ? 'Confirmed' : 'Pending')}</tr>`).join('')}</tbody></table></div>` : '<p class="soft">No two sites share a strong fingerprint yet.</p>'}</section>
     <section class="card"><h2>Sites by risk level</h2>${Object.entries(d.levels).map(([k, n]) => `<div class="bar"><span>${k}</span><i class="${n ? k : ''}" data-w="${Math.round(100 * n / max)}"></i><span>${n}</span></div>`).join('')}<p class="soft">${plural(d.pending, 'site')} waiting for an officer. ${d.captured} captured, ${d.failed} could not be opened.</p><a href="#/sites">Review sites</a></section></div>
     <div class="grid"><section class="card"><h2>Agent activity</h2><ul class="steps" id="steps"></ul></section>
     <section class="card"><h2>Latest alerts</h2>${d.alerts.map(a => `<p><b>${esc(a.title)}</b><br><span class="soft">${when(a.at)}</span></p>`).join('') || '<p class="soft">No alerts. New sites by known operators and changes on monitored sites appear here.</p>'}
     <p class="soft">${d.ai ? `Local AI: ${esc(d.ai)}` : 'Local AI is not running. Rules and patterns are doing all the work.'}</p></section></div>
-    ${me.demo ? '<section class="card"><h2>Demo controls</h2><p class="soft">These change the synthetic sites, so you can watch VALAI react.</p><div class="actions"><button id="launch">Put a new Operator A site online</button><button id="rotate">Change a payment ID on an Operator B site</button></div></section><section class="card scroll" id="accuracy"><h2>Linking accuracy</h2><p class="soft">Runs the linking code on small invented cases where the right answer is known. Your data is not used or changed.</p><button id="measure">Measure linking accuracy</button></section>' : ''}`;
+    ${me.demo ? '<section class="card"><h2>Demo controls</h2><p class="soft">These change the synthetic sites, so you can watch VALAI react.</p><div class="actions"><button id="launch">Put a new Operator A site online</button><button id="rotate">Change a payment ID on an Operator B site</button><button id="messy">Add 4 messy complaints</button></div></section><section class="card scroll" id="accuracy"><h2>Linking accuracy</h2><p class="soft">Runs the linking code on small invented cases where the right answer is known. Your data is not used or changed.</p><button id="measure">Measure linking accuracy</button></section>' : ''}`;
   root.querySelectorAll('[data-w]').forEach(i => { i.style.width = i.dataset.w + '%'; });
   importer(root);
   const run = (id, path, text) => root.querySelector(id)?.addEventListener('click', async e => { if (await act(e.target, () => post(path), text)) poll(); });
   run('#watch', '/jobs/watch', 'Looking for new sites by known operators.');
+  run('#messy', '/demo/messy', r => `${plural(r.added, 'complaint')} added. Open Complaints to settle the unclear names.`);
   run('#launch', '/demo/launch', r => `${r.host} is online. VALAI is now checking the certificate feed.`);
   run('#rotate', '/demo/rotate', r => `${r.host} changed. VALAI is re-checking it.`);
   root.querySelector('#measure')?.addEventListener('click', async e => { const r = await act(e.target, () => api('/demo/accuracy')); if (r) showAccuracy(root.querySelector('#accuracy'), r); });
@@ -182,16 +183,30 @@ function showAccuracy(box, r) {
     <table><thead><tr><th>Invented case<th>Result<th class="num">Right<th class="num">Wrong<th class="num">Missed</thead><tbody>${r.cases.map(c => `<tr><td>${esc(c.title)}<br><span class="soft">${esc(c.why)}${c.suggested ? `. ${c.suggested} of the missed links shown to the officer as possible links` : ''}</span><td>${result(c)}<td class="num">${c.right}<td class="num">${c.wrong}<td class="num">${c.missed}</tr>`).join('')}</tbody></table>`;
 }
 
+/** Names written as several words, or in Tamil letters. VALAI visits nothing until an officer says which site is meant. */
+function unclearSection(items) {
+  if (!items.length) return '';
+  return `<section class="card"><h2>Which website is meant?</h2><p class="soft">These names could be read in more than one way, so VALAI has not visited them. Check the wording, correct the address if needed, then confirm it.</p>${items.map((u, n) => `<form class="flag" data-unclear="${n}"><b class="w">?</b><div class="wrap">“${esc(u.context)}”<br><span class="soft">${esc(u.refs)}${u.known ? '. A reported site has almost the same name.' : ''}</span><label class="field">Website address<input name="url" required maxlength="2000" autocomplete="off" spellcheck="false" value="${esc(u.known || (/^[\x20-\x7e]+$/.test(u.value) ? u.value : ''))}"></label></div><div class="actions"><button class="small primary">Use this address</button><button class="small" type="button" data-none>Not a website</button></div></form>`).join('')}</section>`;
+}
+function bindUnclear(root, items) {
+  root.querySelectorAll('[data-unclear]').forEach(form => {
+    const { value } = items[form.dataset.unclear];
+    const settle = async (button, url, text) => { if (await act(button, () => post('/unclear', { value, url }), text)) { await poll(); reload(); } };
+    form.onsubmit = e => { e.preventDefault(); settle(form.querySelector('.primary'), form.elements.url.value, 'Website recorded.'); };
+    form.querySelector('[data-none]').onclick = e => settle(e.target, null, 'Recorded as not a website.');
+  });
+}
+
 async function complaints(root) {
-  const list = await api('/complaints');
+  const [list, unclear] = await Promise.all([api('/complaints'), api('/unclear')]);
   if (!list.length) { root.innerHTML = head('Complaints', '') + job + `<section class="card empty"><h2>No complaints yet</h2><p>Import the daily NCRP sheet as XLSX or CSV.</p><div class="actions">${me.demo ? '<button class="primary" id="demo">Load 50 demo complaints</button>' : ''}${importButtons(true)}</div></section>`; return importer(root); }
-  root.innerHTML = `${head('Complaints', 'Every indicator keeps a link to the sheet row it came from.', importButtons())}${job}<div class="filters"><input type="search" id="q" placeholder="Search complaints" aria-label="Search complaints"></div>
+  root.innerHTML = `${head('Complaints', 'Every indicator keeps a link to the sheet row it came from.', importButtons())}${job}${unclearSection(unclear)}<div class="filters"><input type="search" id="q" placeholder="Search complaints" aria-label="Search complaints"></div>
     <section class="card scroll"><table><thead><tr><th>Complaint<th>What was reported<th>Indicators found</thead><tbody></tbody></table><p id="more" class="soft"></p></section>`;
-  importer(root);
+  importer(root); bindUnclear(root, unclear);
   const draw = () => {
     const q = root.querySelector('#q').value.toLowerCase();
     const hits = list.filter(c => !q || `${c.ref} ${c.district} ${c.narrative} ${c.indicators.map(i => i.value).join(' ')}`.toLowerCase().includes(q));
-    root.querySelector('tbody').innerHTML = hits.slice(0, 200).map(c => `<tr><td><b>${esc(c.ref)}</b><br><span class="soft">${esc([c.date, c.district].filter(Boolean).join(', '))}<br>${esc(c.filename)}, row ${c.row}</span><td class="wrap">${esc(c.narrative).replaceAll('\n', '<br>')}<td class="wrap">${c.indicators.map(i => `<div title="${esc(i.context)}"><span class="soft">${nice(i.type)}</span> ${i.site_id ? `<a href="#/sites/${i.site_id}">${esc(i.value)}</a>` : esc(i.value)}${i.method === 'local AI' ? ' ' + tag('Local AI', '') : ''}</div>`).join('') || '<span class="soft">None</span>'}</tr>`).join('') || '<tr><td colspan="3" class="soft">No complaint matches that search.</tr>';
+    root.querySelector('tbody').innerHTML = hits.slice(0, 200).map(c => `<tr><td><b>${esc(c.ref)}</b><br><span class="soft">${esc([c.date, c.district].filter(Boolean).join(', '))}<br>${esc(c.filename)}, row ${c.row}</span><td class="wrap">${esc(c.narrative).replaceAll('\n', '<br>')}<td class="wrap">${c.indicators.map(i => `<div title="${esc(i.context)}"><span class="soft">${nice(i.type)}</span> ${i.site_id ? `<a href="#/sites/${i.site_id}">${esc(i.value)}</a>` : esc(i.value)}${i.method === 'local AI' ? ' ' + tag('Local AI', '') : i.method === 'officer' ? ' ' + tag('Officer', '') : ''}</div>`).join('') || '<span class="soft">None</span>'}</tr>`).join('') || '<tr><td colspan="3" class="soft">No complaint matches that search.</tr>';
     root.querySelector('#more').textContent = hits.length > 200 ? `Showing the first 200 of ${hits.length}. Search to narrow the list.` : '';
   };
   root.querySelector('#q').oninput = draw; draw();
@@ -315,7 +330,7 @@ async function operators(root, id) {
 
 async function accounts(root) {
   const [items, rules] = await Promise.all([api('/indicators'), api('/rules')]);
-  const social = ['instagram', 'facebook', 'telegram', 'whatsapp', 'social'], shown = items.filter(i => !['url', 'domain'].includes(i.type));
+  const social = ['instagram', 'facebook', 'telegram', 'whatsapp', 'social'], shown = items.filter(i => !['url', 'domain', 'unclear_site'].includes(i.type));
   root.innerHTML = `${head('Accounts named', 'Phone numbers, payment IDs and social accounts named in complaints. Repeated ones come first.')}<section class="card scroll">${shown.length ? `<table><thead><tr><th>Type<th>Value<th class="num">Complaints<th>Named in<th></thead><tbody>${shown.map((i, n) => `<tr><td>${nice(i.type)}<td class="mono">${esc(i.value)}<td class="num">${i.complaints}<td class="wrap soft">${esc(i.refs.replaceAll(',', ', '))}<td>${social.includes(i.type) ? `<button class="small" data-n="${n}">Draft notice</button>` : ''}</tr>`).join('')}</tbody></table>` : '<p class="soft">None yet. Import a complaint sheet first.</p>'}</section>`;
   root.querySelectorAll('[data-n]').forEach(b => { b.onclick = async () => {
     const i = shown[b.dataset.n];

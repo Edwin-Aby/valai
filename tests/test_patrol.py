@@ -196,7 +196,7 @@ def test_unsafe_addresses_cannot_be_added(patrol, url):
 def test_access_rules(patrol):
     from fastapi.testclient import TestClient
     outsider = TestClient(patrol.app, headers={"X-VALAI": "1"})
-    for path in ("/sites", "/complaints", "/operators", "/notices", "/audit", "/rules", "/export/csv", "/status", "/evidence/abc", "/indicators", "/demo/accuracy"):
+    for path in ("/sites", "/complaints", "/operators", "/notices", "/audit", "/rules", "/export/csv", "/status", "/evidence/abc", "/indicators", "/unclear", "/demo/accuracy"):
         assert outsider.get("/api" + path).status_code == 401, path
     assert outsider.post("/api/setup", json={"username": "second", "password": PASSWORD}).status_code == 409
     assert TestClient(patrol.app).post("/api/login", json={"username": "chief", "password": PASSWORD}).status_code == 403
@@ -227,6 +227,27 @@ def test_intelligence_import_marks_a_site(patrol):
     data = b"type,value,status,source,reliability,reason\ndomain,fastcare-helpdesk.example,blacklisted,State list,High,Known\n"
     assert patrol.post("/api/intel/import", files={"file": ("i.csv", data)}).json() == {"added": 1}
     assert by_host(patrol)["fastcare-helpdesk.example"]["status"] == "Blacklisted"
+
+
+def test_unclear_names_wait_for_an_officer(patrol):
+    before = set(by_host(patrol))
+    assert patrol.post("/api/demo/messy").json()["added"] == 4
+    wait(patrol)
+    assert set(by_host(patrol)) == before, "nothing may be visited on a guess"
+    spelled, tamil = get(patrol, "/unclear")
+    assert (spelled["value"], spelled["known"]) == ("rapidcashloans.example", "rapidcash-loans.example")
+    settle = lambda value, url: patrol.post("/api/unclear", json={"value": value, "url": url})
+    assert settle(spelled["value"], "rapid cash dot example").status_code == 400
+    assert settle(spelled["value"], "http://127.0.0.1/").status_code == 400
+    count = by_host(patrol)["rapidcash-loans.example"]["complaints"]
+    r = settle(spelled["value"], spelled["known"])
+    assert r.json()["id"] == by_host(patrol)["rapidcash-loans.example"]["id"]
+    assert by_host(patrol)["rapidcash-loans.example"]["complaints"] == count + 1
+    assert settle(spelled["value"], spelled["known"]).status_code == 404
+    assert settle(tamil["value"], None).json() == {"id": None}
+    assert get(patrol, "/unclear") == []
+    wait(patrol)
+    assert db.one("SELECT COUNT(*) n FROM audit WHERE action='site_name_settled'")["n"] == 2
 
 
 def test_everything_is_logged_and_intact(patrol):

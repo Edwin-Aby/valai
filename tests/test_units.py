@@ -6,12 +6,13 @@ import itertools
 import json
 import random
 import sqlite3
+import time
 
 import pytest
 from openpyxl import load_workbook
 from pydantic import ValidationError
 
-from lab import accuracy
+from lab import accuracy, reading
 from lab.complaints import HEADERS, build
 from valai import (
     assess,
@@ -58,6 +59,39 @@ def test_indicator_is_found(text, want):
 ])
 def test_nothing_is_invented(text):
     assert not found(text)
+
+
+def test_reading_is_no_worse_than_before():
+    """Tighten these numbers when reading improves. Never loosen them to make a change pass."""
+    total = {name: part["total"] for name, part in reading.measure().items()}
+    assert total["practice"]["right"] >= 13
+    assert total["exam"]["right"] >= 10
+    for t in total.values():
+        assert t["wrong"] == 0
+        assert t["missed"] == t["asked"] <= 3
+
+
+@pytest.mark.parametrize(("text", "want"), [
+    ("I applied on quick rupee dot com", {("unclear_site", "quickrupee.com")}),
+    ("quick rupee [.] com cheated me", {("unclear_site", "quickrupee.com")}),
+    ("easy loan dot com, that is https://easy-loan.com", {("url", "https://easy-loan.com"), ("domain", "easy-loan.com")}),
+    ("open rapid-cash dot co dot in now", {("domain", "rapid-cash.co.in")}),
+    ("mail ram at gmail dot com", {("email", "ram@gmail.com")}),
+    ("He said open, com port failed. In June I paid.", set()),
+    ("card 6500 1234 5678 9012", set()),
+    ("my wife number 6500012345", set()),
+    ("6500012345 is my number", set()),
+    ("from my account to account number 650012341234", {("bank_account", "650012341234")}),
+])
+def test_unclear_text_is_asked_about_not_guessed(text, want):
+    assert found(text) == want
+
+
+def test_hostile_text_is_read_quickly():
+    start = time.time()
+    for unit in ("a", " ", "a-", "a.b_", "dot ", "6 ", "my ", "telegram id "):
+        extract.extract((unit * 30000)[:30000])  # the most text kept from one page
+    assert time.time() - start < 10
 
 
 def test_complainants_own_phone_is_left_out():
@@ -250,9 +284,9 @@ def test_accuracy_counts_pairs_of_sites():
 def test_linking_is_no_less_accurate_than_before():
     """Tighten these numbers when linking improves. Never loosen them to make a change pass."""
     result = accuracy.measure()
-    assert result["total"]["right"] >= 9
+    assert result["total"]["right"] >= 10
     assert result["total"]["wrong"] <= 1
-    assert result["total"]["missed"] <= 8
+    assert result["total"]["missed"] <= 7
     assert result["total"]["suggested"] >= 4
     solved = {c["title"] for c in result["cases"] if not c["wrong"] and not c["missed"]}
     assert solved >= {title for title, _, _ in accuracy.CASES[:4]}

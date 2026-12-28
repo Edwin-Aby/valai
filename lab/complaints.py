@@ -6,6 +6,8 @@ from pathlib import Path
 
 from openpyxl import Workbook
 
+from lab.reading import DEMO
+
 HEADERS = ["Acknowledgement No", "Complaint Date", "Category", "Sub Category", "District", "Complainant Mobile",
            "Amount Lost", "Crime Additional Information", "Suspect Name", "Suspect Mobile", "Suspect Website / URL",
            "Suspect Account / UPI"]
@@ -86,12 +88,18 @@ def build():
     return rows, truth
 
 
-def write(path):
+def messy():
+    """Rows for a few complaints written the way people really type."""
+    return [[f"MESSY{n:04d}", "2026-12-27", "Online Financial Fraud", "Internet Banking Related Fraud", DISTRICTS[n], f"650000980{n}", 1999, text, "", "", "", ""]
+            for n, text in enumerate(DEMO, 1)]
+
+
+def write(path, rows=None):
     book = Workbook()
     sheet = book.active
     sheet.title = "NCRP"
     sheet.append(HEADERS)
-    for row in build()[0]:
+    for row in rows or build()[0]:
         sheet.append(row)
     for col, width in zip("ABCDEFGHIJKL", (20, 14, 24, 28, 16, 18, 12, 90, 16, 16, 28, 28), strict=True):
         sheet.column_dimensions[col].width = width

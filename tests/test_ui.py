@@ -159,6 +159,21 @@ def test_officer_journey(server):
         expect(page.locator("main")).to_contain_text("a confirmed operator")
         shot("alerts")
 
+        # An unclear website name is settled by the officer
+        go("overview")
+        click("Add 4 messy complaints")
+        toast("4 complaints added")
+        page.get_by_role("link", name="2 website names in the complaints need an officer").click()
+        expect(page.locator("[data-unclear]")).to_have_count(2)
+        expect(page.get_by_label("Website address").first).to_have_value("rapidcash-loans.example")
+        shot("unclear")
+        page.set_viewport_size({"width": 375, "height": 800})
+        assert page.get_by_label("Website address").first.bounding_box()["width"] > 200, "squeezed on a phone"
+        page.set_viewport_size({"width": 1366, "height": 850})
+        click("Use this address")
+        toast("Website recorded")
+        expect(page.locator("[data-unclear]")).to_have_count(1)
+
         # Enter submits a dialog, and a refused address explains itself
         go("sites")
         click("Add a website")

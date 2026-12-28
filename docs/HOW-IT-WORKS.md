@@ -38,13 +38,28 @@ The complaints go into a **database**, an organised file the program can search.
 
 **File:** [`valai/extract.py`](../valai/extract.py), function `extract`
 
-**What it does.** Searches the text for **indicators**: websites, UPI IDs, phone numbers, bank accounts, crypto wallets and social accounts. It also undoes disguises, so `site[.]com` and `site dot com` both become `site.com`. Common Tamil spellings such as `புள்ளி காம்` are handled too.
+**What it does.** Searches the text for **indicators**: websites, UPI IDs, phone numbers, bank accounts, crypto wallets and social accounts. It also undoes disguises, so `site[.]com` and `site dot com` both become `site.com`. Common Tamil spellings such as `புள்ளி காம்` are handled too. The rules for this are in [`valai/spelling.py`](../valai/spelling.py).
 
 It does this with **patterns** (also called regular expressions): exact descriptions of what a thing looks like. A phone number, for example, is ten digits starting with 6 to 9.
 
 **Why patterns and not AI?** The same text always gives the same answer, and anyone can check why.
 
 **In our example** it finds one indicator: the website `rapidcash-loans.example`. That address joins the queue of sites to visit. Addresses on the trusted list, such as a real bank's, are recorded but never visited.
+
+**When the name is unclear, it asks.** "quick rupee dot com" could mean `quickrupee.com`, `quick-rupee.com` or `rupee.com`. Visiting the wrong one could accuse an innocent site. So VALAI visits nothing and shows the sentence on the **Complaints** page under *Which website is meant?*. An officer types or confirms the address, or presses **Not a website**. If an already reported site has almost the same name, VALAI suggests it. Names in Tamil letters are handled the same way, because one Tamil spelling can match several English ones.
+
+**Whose number is it?** The victim's own details must not end up among the suspects. "My number is ..." and "my SBI account ..." are left out. "My friend gave me the number ..." is kept, because that number is the caller's.
+
+**How well does it read?** [`lab/reading.py`](../lab/reading.py) holds 34 invented messy sentences: 18 for practice and 16 kept aside as an exam. Of the 13 details in the exam that it should find:
+
+| | Before | Now |
+|---|---|---|
+| Found | 3 | 10 |
+| Missed, but put to an officer | 0 | 3 |
+| Missed silently | 10 | 0 |
+| Wrong details added | 5 | 0 |
+
+The exam was written before the rules were improved, but by the same author, who had also seen which exam sentences the old version failed. Real complaints are messier, so expect worse. Run it with `uv run python -m lab.reading`.
 
 ## Step 3: Visit the site in a sealed browser
 
@@ -155,7 +170,7 @@ The honest shop `kaveri-handlooms.example` uses the same server and the same pay
 
 The same file suggests a category by counting keywords, here "Fake loan website". Weights, categories and keywords come from [`valai/rules.json`](../valai/rules.json) and can be changed in Settings.
 
-**Where is the AI?** In [`valai/llm.py`](../valai/llm.py), and it is optional. If a language model is running on your own computer, it reads complaints in which the patterns found no website, and gives a second opinion on the category. It cannot change the risk score. VALAI works fully without it.
+**Where is the AI?** In [`valai/llm.py`](../valai/llm.py), and it is optional. If a language model is running on your own computer, it reads complaints in which the patterns found no website, clear or unclear, and gives a second opinion on the category. It cannot change the risk score. VALAI works fully without it.
 
 ## Step 9: Plan the fewest notices
 
@@ -211,20 +226,20 @@ It looks at every pair of sites in a case:
 
 | Result | Meaning | Before the exception in step 7 | Now |
 |---|---|---|---|
-| Right link | Same operator, and VALAI joined them | 10 | 9 |
+| Right link | Same operator, and VALAI joined them | 10 | 10 |
 | Wrong link | Different people, but VALAI joined them | 8 | 1 |
-| Missed link | Same operator, but VALAI did not join them | 7 | 8 |
+| Missed link | Same operator, but VALAI did not join them | 7 | 7 |
 
 Two percentages come from this:
 
-- **Precision:** of the links VALAI made, how many were correct? It was 10 of 18 (56%). It is now 9 of 10 (90%).
-- **Recall:** of the links it should have made, how many did it find? It was 10 of 17 (59%). It is now 9 of 17 (53%).
+- **Precision:** of the links VALAI made, how many were correct? It was 10 of 18 (56%). It is now 10 of 11 (91%).
+- **Recall:** of the links it should have made, how many did it find? It was 10 of 17 (59%). It is still 10 of 17 (59%).
 
 They pull against each other. Linking on weaker clues finds more, but makes more mistakes. For police work a wrong link is worse, because it can point at an innocent person.
 
-**What it shows.** The exception removed almost all wrong links, at the price of one right link: an operator who really has two merchant accounts looks exactly like two operators with one designer. That link is not lost. Of the 8 missed links, 4 reach an officer as *possible links*. The others happen when the operator changes or hides every strong identifier, or blocks the visit. The one wrong link left is two operators who share a designer and use only UPI IDs.
+**What it shows.** The exception removed almost all wrong links, at the price of one right link: an operator who really has two merchant accounts looks exactly like two operators with one designer. That link is not lost: it is shown as a possible link. Better reading later won one link back, because a UPI ID typed with spaces is now recognised. Of the 7 missed links, 4 reach an officer as *possible links*. The others happen when the operator changes or hides every strong identifier, or blocks the visit. The one wrong link left is two operators who share a designer and use only UPI IDs.
 
-**What it does not show.** Many cases were chosen because they are hard, and there are only 14. The exception was also designed by looking at these same cases, like a student who has seen the exam paper. So 90% is not VALAI's accuracy on real complaints. Its use is comparison: after a change to the linking code, the numbers should get better, not worse. An automatic test checks that they never get worse.
+**What it does not show.** Many cases were chosen because they are hard, and there are only 14. The exception was also designed by looking at these same cases, like a student who has seen the exam paper. So 91% is not VALAI's accuracy on real complaints. Its use is comparison: after a change to the linking code, the numbers should get better, not worse. An automatic test checks that they never get worse.
 
 ## How the parts fit together
 
@@ -247,11 +262,12 @@ Start VALAI with `uv run python -m valai --demo`, create an account, and load th
 2. **See a score change.** Open `rapidcash-loans.example` under **Sites** and press **Reject** on the top red flag. The score drops. Press **Undo**.
 3. **See the watch work.** On **Overview**, press **Put a new Operator A site online** and wait for the alert.
 4. **Measure the linking.** At the bottom of **Overview**, press **Measure linking accuracy** and look at which cases go wrong.
+5. **Settle an unclear name.** On **Overview**, press **Add 4 messy complaints**, then open **Complaints**. Two are read without help. Two ask you which website is meant.
 
 ## What VALAI cannot do yet
 
 - **Its real-world accuracy is unknown.** It has only been measured on invented data.
 - **It misses sites that share nothing.** An operator with a new account for every site will not be linked.
 - **It can link too much.** When no merchant accounts conflict, one shared strong identifier is enough to join sites, even if it belongs to an innocent supplier. An officer has to notice and reject it.
-- **It can misread messy text.** "quick rupee dot com" is read as `rupee.com`. A website name written entirely in Tamil letters is not found.
+- **It can misread messy text.** "quick rupee.com", with a real dot, is still read as `rupee.com`. Spellings nobody has thought of yet will be missed.
 - **Notices need a legal check** before any real use.

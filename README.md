@@ -93,9 +93,10 @@ Python, FastAPI, SQLite, Playwright and plain JavaScript. Nothing goes to a clou
 ## Honest limits
 
 - The demo result shows the method works on synthetic data made for it. Accuracy on real NCRP data has not been measured.
-- On 14 small invented cases, many of them hard on purpose, VALAI makes 9 right links and 1 wrong one, and misses 8, of which 4 are shown to the officer as possible links. The linking rules were improved using these same cases, so new cases may do worse. Run `uv run python -m lab.accuracy` to see each case.
+- On 14 small invented cases, many of them hard on purpose, VALAI makes 10 right links and 1 wrong one, and misses 7, of which 4 are shown to the officer as possible links. The linking rules were improved using these same cases, so new cases may do worse. Run `uv run python -m lab.accuracy` to see each case.
 - An operator who shares no identifier between two sites will not be linked.
-- A site name spoken with spaces, such as "quick rupee dot com", can be misread by the patterns as `rupee.com`. The officer should compare it with the complaint text shown beside it.
+- A site name written as several words, such as "quick rupee dot com", or in Tamil letters is never guessed. It is not visited until an officer confirms the address. A name typed as "quick rupee.com" is still read as `rupee.com`, so officers should compare each site with the complaint text shown beside it.
+- On 16 invented messy sentences kept aside as a test, VALAI finds 10 of 13 details, asks an officer about the other 3, and adds none that are wrong. Real complaints are messier. Run `uv run python -m lab.reading` to see each one.
 - The local AI was tried with Gemma 4 E4B on 7 demo pages. It told the 6 scam pages from the honest shop, though it sometimes chose a neighbouring category, such as phishing for a fake bank. It took about 10 to 13 seconds a page on a 4 GB graphics card.
 - Finding brand-new sites on the real internet needs a certificate-transparency feed, added under Settings. Without one, only look-alike checks are available.
 - **Notices need a legal check before use.** The time limit under Rule 3(1)(d) [was cut from 36 to 3 hours in February 2026](https://www.deccanherald.com/india/india-cuts-timeline-to-remove-unlawful-content-from-36-hours-to-3-hours-4102314), and the signing officer must be authorised. High Courts differ on freezing bank accounts without a magistrate ([Bombay](https://www.livelaw.in/amp/high-court/bombay-high-court/bombay-high-court-ruling-freezing-of-bank-accounts-and-section-106-bnss-310931), [Karnataka](https://www.livelaw.in/high-court/karnataka-high-court/karnataka-high-court-rules-debit-freeze-require-prior-magistrate-approval-545521)), so VALAI never asks for a freeze.
@@ -108,12 +109,12 @@ This is an independent hackathon prototype, not an official Tamil Nadu Police pr
 uv run pytest
 ```
 
-This runs 115 tests. They cover the rules, the whole pipeline against the synthetic sites in a real browser, and a click-through of the officer's journey at phone, tablet and desktop widths. The takedown planner is checked against an independent brute-force search on 150 random operators.
+This runs 128 tests. They cover the rules, the whole pipeline against the synthetic sites in a real browser, and a click-through of the officer's journey at phone, tablet and desktop widths. The takedown planner is checked against an independent brute-force search on 150 random operators.
 
 | Folder | Contents |
 |---|---|
 | `valai/` | The application |
-| `lab/` | Synthetic scam sites and complaints, and the accuracy check |
+| `lab/` | Synthetic scam sites and complaints, and the accuracy checks |
 | `tests/` | Tests |
 
 [MIT licence](LICENSE)

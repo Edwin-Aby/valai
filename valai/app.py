@@ -119,6 +119,11 @@ class NewSite(BaseModel):
     url: str = Field(min_length=4, max_length=2000)
 
 
+class SiteName(BaseModel):
+    value: str = Field(max_length=300)
+    url: str | None = Field(None, max_length=2000)  # None: the words do not name a website
+
+
 class NewNotice(BaseModel):
     operator_id: int | None = None
     step: int | None = Field(None, ge=0)
@@ -279,7 +284,7 @@ def create_app(lab=None):
                 "linked": sum(o["size"] for o in ops), "operators": ops, "notices_planned": sum(len(o["plan"]["steps"]) for o in ops),
                 "captured": sum(1 for r in active if r["facts"] and r["facts"]["outcome"] == "ok"),
                 "failed": sum(1 for r in active if r["facts"] and r["facts"]["outcome"] != "ok"),
-                "alerts": db.rows("SELECT * FROM alerts ORDER BY id DESC LIMIT 5"), "ai": llm.find_model(config.load()["llm"])}
+                "unclear": len(pipeline.unclear_sites()), "alerts": db.rows("SELECT * FROM alerts ORDER BY id DESC LIMIT 5"), "ai": llm.find_model(config.load()["llm"])}
 
     # Complaints ----------------------------------------------------------------------------------------------
     @app.post("/api/complaints/import")
@@ -295,6 +300,20 @@ def create_app(lab=None):
         for i in db.rows("SELECT * FROM indicators ORDER BY id"):
             out[i["complaint_id"]]["indicators"].append(i)
         return list(out.values())
+
+    @app.get("/api/unclear")
+    def unclear(_: User):
+        return pipeline.unclear_sites()
+
+    @app.post("/api/unclear")
+    def settle_unclear(body: SiteName, user: User):
+        address = web_address(body.url) if body.url is not None else []
+        try:
+            site_id = pipeline.settle_site(body.value, address, user["username"], pipeline.rules(lab))
+        except LookupError:
+            raise HTTPException(404, "That name has already been settled") from None
+        visit_or_refresh(site_id)
+        return {"id": site_id}
 
     @app.get("/api/indicators")
     def indicators(_: User):
@@ -334,19 +353,27 @@ def create_app(lab=None):
     def sites(_: User):
         return sorted((summary(r) for r in pipeline.records().values() if shown(r)), key=lambda s: (-(s["risk"] or 0), s["host"]))
 
-    @app.post("/api/sites")
-    def new_site(body: NewSite, user: User):
-        hit = next((i for i in extract.extract(body.url) if i["type"] in ("url", "domain")), None)
-        if not hit:
-            raise HTTPException(400, "That is not a public web address")
-        host = re.sub(r"^https?://", "", hit["value"]).split("/")[0].split(":")[0]
-        url = hit["value"] if hit["type"] == "url" else None
-        site_id = pipeline.add_site(host, url, "officer", user["username"], pipeline.rules(lab))
-        db.audit(user["username"], "site_added", site=host)
-        if db.one("SELECT 1 FROM sites WHERE id=? AND state='queued'", site_id):
-            patrol.submit("scan", f"Patrol {host}", site_ids=[site_id])
+    def web_address(text):
+        """Indicators for the one website an officer typed."""
+        hits = [i for i in extract.extract(text) if i["type"] in ("url", "domain")]
+        if sum(i["type"] == "domain" for i in hits) != 1:
+            raise HTTPException(400, "That is not one public web address")
+        return hits
+
+    def visit_or_refresh(site_id):
+        queued = db.one("SELECT host FROM sites WHERE id=? AND state='queued'", site_id)
+        if queued:
+            patrol.submit("scan", f"Patrol {queued['host']}", site_ids=[site_id])
         else:
             refresh()
+
+    @app.post("/api/sites")
+    def new_site(body: NewSite, user: User):
+        found = {i["type"]: i["value"] for i in web_address(body.url)}
+        host = found["domain"]
+        site_id = pipeline.add_site(host, found.get("url"), "officer", user["username"], pipeline.rules(lab))
+        db.audit(user["username"], "site_added", site=host)
+        visit_or_refresh(site_id)
         return {"id": site_id}
 
     @app.get("/api/sites/{site_id}")
@@ -666,7 +693,7 @@ def create_app(lab=None):
     # Demo ----------------------------------------------------------------------------------------------------
     if lab:
         from lab.accuracy import measure
-        from lab.complaints import write
+        from lab.complaints import messy, write
 
         @app.get("/api/demo/accuracy")
         def demo_accuracy(_: User):
@@ -677,6 +704,15 @@ def create_app(lab=None):
             path = db.DATA / "ncrp_demo.xlsx"
             if not path.exists():
                 write(path)
+            result = pipeline.import_complaints(path.read_bytes(), path.name, user["username"], lab)
+            patrol.submit("scan", f"Patrol sites from {path.name}")
+            return result
+
+        @app.post("/api/demo/messy")
+        def demo_messy(user: User):
+            path = db.DATA / "messy_demo.xlsx"
+            if not path.exists():
+                write(path, messy())
             result = pipeline.import_complaints(path.read_bytes(), path.name, user["username"], lab)
             patrol.submit("scan", f"Patrol sites from {path.name}")
             return result
