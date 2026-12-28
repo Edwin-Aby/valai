@@ -231,8 +231,12 @@ Both run only while VALAI is running.
 |---|---|---|
 | Imitates a protected name | 5 | `rnarina-bank` |
 | Almost the same as a known operator's site | 5 | `quickrupee-3` |
-| A word common in scams, at most two counted | 2 each | `crypto-profit-now` |
-| A word known operators have used more than once | 1 | `nila-...` |
+| One changed letter in a name with a hyphen, which is often a coincidence | 3 | `nila-powar` |
+| A word common in scams; two if they are about different things | 2 each | `crypto-profit-now` |
+| A scam word plus a sign the site is meant for India | 2 more | `instant-loan-tamil` |
+| A word known operators have used more than once (1 if it is also the scam word) | 2 | `nila-...` |
+
+4 points or more is a strong pick.
 
 It sorts by points and visits from the top. Names with a clue that do not fit wait for the next round. This is called **triage**: like a hospital, it cannot see everyone at once, so it decides who goes first. A clue only earns a visit. Whether a site belongs to an operator is still decided by its fingerprint.
 
@@ -245,6 +249,22 @@ In one try it read 10,592 names, logged within about two minutes. 68 had a clue.
 - **Most clues are false alarms.** Many names were foreign betting sites. One ordinary-looking name was flagged only because it is one letter away from "indiapost". Honest names far outnumber scams, so even a good rule mostly finds honest ones. This is called the **base rate** problem.
 - **Free hosting hides names.** On `offer.pages.dev`, the telling part is `offer`, not `pages.dev`. VALAI now looks at the right part.
 - **A certificate is not always a new site.** Old sites renew theirs every few weeks or months, and the log does not say which is which.
+
+**Fewer false alarms: clues must add up.** One common word used to be enough to flag a name. That is like stopping everyone who wears a hat. Now a name is a **strong** pick only if it imitates a known name, or has clues of two different kinds:
+
+| Clue | Example | Strong? |
+|---|---|---|
+| One scam word | `royal-casino.com` | No |
+| Two words about the same thing | `bet-casino.com` | No, it is one clue said twice |
+| A scam word and a sign of India | `easy-loan.in` | Yes |
+| Scam words about two different things | `crypto-profit.com` | Yes |
+| Looks like a protected name | `hdfcbank-login.com` | Yes |
+
+The rule was built using one set of real names, then tested once on 21,578 others. The old rule flagged 145 of those. The new one gives 5 strong picks and 140 weak ones.
+
+**What it costs.** On the pretend list, 16 of the 26 scams are strong. Another 5 are weak and 5 give no hint. Two honest names are strong too, such as `trichy-home-loans`, because an honest local lender looks like a fake one by name alone. Weak names go lower on the list but are not thrown away, so the 25 visits still reach the same 21 scams.
+
+**What the numbers do not say.** Nobody opened these real sites, so we know the list is shorter, not how many scams are on it or were left off. One gap we could see: several names that look like imitations of Facebook or Instagram got no strong clue, because those brands are not on VALAI's list of protected names.
 
 ## How accurate is the linking?
 

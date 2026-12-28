@@ -381,6 +381,19 @@ def test_ordinary_names_carry_no_false_clue(host):
     assert not [r for r in chooser().judge(host)[1] if "loan" in r or "emi" in r or "nila" in r or "Almost" in r]
 
 
+@pytest.mark.parametrize("host", [
+    "quickrupee-9.com", "hdfcbank-login.com", "easy-loan.in", "casino-chennai.com", "satta-live.com", "crypto-profit.com", "nila-loan-help.com"])
+def test_clues_of_different_kinds_make_a_strong_pick(host):
+    assert chooser().judge(host)[0] >= watch.STRONG
+
+
+@pytest.mark.parametrize("host", [
+    "royal-casino.com", "bet-casino.com", "city-recruit.jp", "india-host.com", "madurai-bakery.in", "indianapolis-casino.com", "nila-bakery.com"])
+def test_one_kind_of_clue_is_only_a_weak_pick(host):
+    """Each of these was, or could be, an honest site flagged by coincidence."""
+    assert chooser().judge(host)[0] < watch.STRONG
+
+
 def test_likeliest_names_are_visited_first_and_the_rest_wait():
     names = dict.fromkeys(["plain.com", "a.loan-emi.com", "b.loan-emi.com", "quickrupee-2.com", "job-one.com"], "feed")
     visit, waiting = watch.choose(names, 2, chooser())
@@ -393,6 +406,8 @@ def test_choosing_new_names_is_no_worse_than_before():
     """Tighten these numbers when choosing improves. Never loosen them to make a change pass."""
     r = newnames.measure()
     assert r["chosen"] >= 21
+    assert r["strong"]["scams"] >= 16
+    assert r["strong"]["honest"] <= 2
     assert [group for group, missed in r["missed"].items() if missed] == ["gives no hint"]
 
 

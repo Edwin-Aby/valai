@@ -466,7 +466,7 @@ class Patrol:
         picked, waiting = watch.choose(names, cfg["watch"]["max_new_domains"], chooser(cfg))
         picked = [x for x in picked if x["score"]]
         remember("real_names", {"log": r["log"], "since": r["from"], "certificates": r["certificates"], "names": len(names),
-                                "clues": len(picked) + len(waiting), "picked": picked})
+                                "clues": len(picked) + len(waiting), "strong": sum(x["strong"] for x in picked + waiting), "picked": picked})
         db.step("Watch", f"{r['log']}: {len(names)} real names read, none visited")
 
     async def _blacklists(self):

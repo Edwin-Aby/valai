@@ -407,9 +407,13 @@ function watchCard(w) {
 
 /** Real names from a public log. They are plain text on purpose: a link would invite someone to open one. */
 function realNamesCard(r) {
-  const found = !r ? '' : r.error ? `<p></p><p class="error">The last try failed: ${esc(r.error)}.</p>` : `<p></p><div class="answer"><div><strong>${r.names.toLocaleString()}</strong>names read</div><div><strong>${r.clues.toLocaleString()}</strong>with a clue</div><div><strong>0</strong>visited</div></div>
+  if (r && !r.error && r.strong === undefined) r = null; // saved before clues were split into strong and weak
+  const table = names => `<div class="scroll"><table><thead><tr><th>Name<th>Clues in the name</thead><tbody>${names.map(x => `<tr><td class="wrap">${esc(x.host)}<td>${x.reasons.map(esc).join('<br>')}</tr>`).join('')}</tbody></table></div>`;
+  const strong = r?.picked?.filter(x => x.strong) || [], weak = r?.picked?.filter(x => !x.strong) || [];
+  const found = !r ? '' : r.error ? `<p></p><p class="error">The last try failed: ${esc(r.error)}.</p>` : `<p></p><div class="answer"><div><strong>${r.names.toLocaleString()}</strong>names read</div><div><strong>${r.strong.toLocaleString()}</strong>with strong clues</div><div><strong>${(r.clues - r.strong).toLocaleString()}</strong>with a weak clue</div><div><strong>0</strong>visited</div></div>
     <p></p><p class="soft">Read ${when(r.at)} from ${esc(r.log)}. These come from certificates logged since ${when(r.since)}. Some are renewals, so a name here may not be new.</p>
-    ${r.picked.length ? `<h3>VALAI would start with these</h3><p>Most are probably honest or outside India. A clue in a name proves nothing, so <b>do not open or report a site because it is listed here</b>.</p><div class="scroll"><table><thead><tr><th>Name<th>Clue in the name</thead><tbody>${r.picked.map(x => `<tr><td class="wrap">${esc(x.host)}<td>${x.reasons.map(esc).join('<br>')}</tr>`).join('')}</tbody></table></div>` : '<p>None of them has a clue in its name.</p>'}`;
+    <h3>Strong clues: VALAI would start here</h3>${strong.length ? `<p>These imitate a known name, or have clues of two different kinds. That is still not proof, so <b>do not open or report a site because it is listed here</b>.</p>${table(strong)}` : '<p>None this time. That is normal: most new names are honest.</p>'}
+    ${weak.length ? `<details><summary>See ${weak.length} of the names with a weak clue</summary><p class="soft">One common word, such as "casino", says little by itself. Most of these are probably honest or meant for other countries.</p>${table(weak)}</details>` : ''}`;
   return `<section class="card" id="real"><h2>Real names, no visits</h2><p>See how VALAI would choose on the real internet. It reads about 10,000 of the newest certificates from a public log. It opens none of the sites and adds nothing to the case.</p>
     <p class="soft">The log service will see this computer's internet address, as any website does. This uses about 15 MB.</p><button id="names">Read real names</button>${found}</section>`;
 }

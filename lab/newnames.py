@@ -54,6 +54,7 @@ def measure(limit: int = 25) -> dict:
     return {"names": len(names), "scams": sum(names.values()), "limit": limit,
             "first_on_list": sum(list(names.values())[:limit]), "chosen": sum(names[h] for h in chosen),
             "honest_visited": sorted(h for h in chosen if not names[h]), "waiting": len(waiting),
+            "strong": {kind: sum(x["strong"] and names[x["host"]] is scam for x in visit + waiting) for kind, scam in (("scams", True), ("honest", False))},
             "missed": {group: [n for n in hosts if f"{n}.example" not in chosen] for group, hosts in SCAMS.items()}, "visit": visit}
 
 
@@ -62,5 +63,6 @@ if __name__ == "__main__":
     print(f"{r['names']} names, {r['scams']} of them scams, {r['limit']} visits")
     print(f"Scams visited: {r['chosen']} (taking the first {r['limit']} on the list: {r['first_on_list']})")
     print("Honest sites visited:", ", ".join(r["honest_visited"]) or "none")
+    print(f"Strong clues: {r['strong']['scams']} scams, {r['strong']['honest']} honest sites")
     for group, hosts in r["missed"].items():
         print(f"Missed, {group}: {', '.join(hosts) or 'none'}")

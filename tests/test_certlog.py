@@ -76,6 +76,7 @@ def test_real_names_are_ranked_but_never_visited(store, internet, monkeypatch):
     asyncio.run(pipeline.Patrol()._names())
     r = pipeline.recall("real_names")
     assert [x["host"] for x in r["picked"]] == ["quickrupee-9.com", "offer-loan.pages.dev"]
+    assert (r["strong"], r["clues"]) == (1, 2)
     assert r["names"] == 3  # the real bank is trusted, so it is left out
     assert db.one("SELECT COUNT(*) n FROM sites")["n"] == 1
     assert not db.rows("SELECT * FROM watch_seen")
