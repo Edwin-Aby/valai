@@ -56,3 +56,4 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:600}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 .legend .k1{background:#a61b2b}.legend .k2{background:#ffc85c;border:1px solid #17324d}.legend .k3{background:#c9d4de;border:1px solid #17324d}
 #weights .actions{flex-wrap:nowrap;margin:5px 0}#weights input[type=number]{width:74px;padding:5px 8px}
+.legend .k4{background:#17324d;height:5px;border-radius:2px;vertical-align:3px}

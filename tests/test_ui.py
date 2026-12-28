@@ -119,6 +119,16 @@ def test_officer_journey(server):
         go("operators")
         expect(page.get_by_role("button", name="Draft notice").first).to_be_disabled()
         shot("operator")
+        page.get_by_label("First site").select_option(label="kaasu-now.example")
+        page.get_by_label("Second site").select_option(label="securepay-desk.example")
+        expect(page.locator("#why")).to_contain_text("They are linked through")
+        expect(page.locator("#why li")).to_have_count(2)
+        expect(page.locator("#graph .used")).to_have_count(4)
+        page.reload()
+        expect(page.locator("#why li")).to_have_count(2)  # the choice is kept in the address
+        if SHOTS:
+            page.locator("#why").scroll_into_view_if_needed()
+        shot("why")
         click("Confirm operator")
         page.locator("dialog").get_by_role("button", name="Cancel").click()
         expect(page.locator("dialog")).to_be_hidden()

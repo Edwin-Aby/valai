@@ -29,7 +29,7 @@ For real complaint sheets, leave out `--demo`. Real and demo data are kept in se
 ## Five-minute demo
 
 1. **Overview**: load the demo complaints and watch the agents work.
-2. **Operators**: Operator A has 11 sites. The graph shows the merchant key and chat account they share.
+2. **Operators**: Operator A has 11 sites. The graph shows the merchant key and chat account they share. Choose any two sites to see, in plain sentences, the chain that links them and what would break it.
 3. **Takedown plan**: a notice to one payment gateway stops 9 sites, and a second to a UPI provider stops the other 2.
 4. Press **Confirm operator**, tick and accept the sites, then draft and approve the notices. Download them as Word or PDF.
 5. **Overview, Put a new Operator A site online**: VALAI finds it and raises an alert **before anyone has complained**.
@@ -109,7 +109,7 @@ This is an independent hackathon prototype, not an official Tamil Nadu Police pr
 uv run pytest
 ```
 
-This runs 128 tests. They cover the rules, the whole pipeline against the synthetic sites in a real browser, and a click-through of the officer's journey at phone, tablet and desktop widths. The takedown planner is checked against an independent brute-force search on 150 random operators.
+This runs 132 tests. They cover the rules, the whole pipeline against the synthetic sites in a real browser, and a click-through of the officer's journey at phone, tablet and desktop widths. The takedown planner is checked against an independent brute-force search on 150 random operators.
 
 | Folder | Contents |
 |---|---|

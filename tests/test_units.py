@@ -226,6 +226,46 @@ def test_new_site_with_another_account_is_shown_to_an_officer(store):
     assert {i: r["possible"] for i, r in pipeline.records().items()} == {1: True, 2: False, 3: True, 4: False}
 
 
+def test_explanation_is_the_shortest_chain_with_the_strongest_evidence():
+    prints = rows(s1=[("merchant_key", "k"), ("chat_widget", "c")], s2=[("merchant_key", "k"), ("chat_widget", "c"), ("upi", "u")], s3=[("upi", "u")])
+    why = graph.explain(1, 3, [1, 2, 3], prints, STRENGTH)
+    assert [(s["a"], s["b"], [x["type"] for x in s["shared"]]) for s in why["steps"]] == [(1, 2, ["merchant_key", "chat_widget"]), (2, 3, ["upi"])]
+    assert why["relies_on"] == [{"type": "upi", "value": "u"}]  # the first step has two identifiers, so neither decides it
+    assert graph.explain(1, 4, [1, 2, 3, 4], prints, STRENGTH) is None
+
+
+def test_explanation_names_the_officer_who_joined_two_sites():
+    decision = {"kind": "sites", "a": "1", "b": "2", "decision": "approve", "by": "asha", "at": "2026-12-28"}
+    why = graph.explain(2, 1, [1, 2], [], STRENGTH, [decision])
+    assert why == {"steps": [{"a": 2, "b": 1, "shared": [], "officer": {"by": "asha", "at": "2026-12-28"}}], "relies_on": [{"officer": "asha"}]}
+
+
+def test_explanations_agree_with_the_linking():
+    rnd, chains = random.Random(5), 0
+    for _ in range(150):
+        sites = list(range(1, 8))
+        prints = [{"site_id": s, "type": t, "value": rnd.choice("abc")} for s in sites for t in rnd.sample(["merchant_key", "upi", "chat_widget", "analytics"], 2)]
+        benign = rnd.sample(sites, 1)
+        decisions = [{"kind": "sites", "a": "1", "b": "5", "decision": rnd.choice(["approve", "reject"]), "by": "x", "at": ""}]
+        clusters = graph.link(sites, prints, STRENGTH, decisions, benign)[0]
+        holds = {(p["site_id"], p["type"], p["value"]) for p in prints}
+        for a, b in itertools.combinations(sites, 2):
+            why = graph.explain(a, b, sites, prints, STRENGTH, decisions, benign)
+            group = next((c for c in clusters if a in c and b in c), None)
+            assert bool(why) == bool(group)
+            if not why:
+                continue
+            steps = why["steps"]
+            chains += len(steps) > 1
+            assert (steps[0]["a"], steps[-1]["b"]) == (a, b)
+            assert all(x["b"] == y["a"] for x, y in itertools.pairwise(steps))
+            for s in steps:
+                assert {s["a"], s["b"]} <= set(group)
+                assert s["shared"] or s["officer"]
+                assert all({(s["a"], x["type"], x["value"]), (s["b"], x["type"], x["value"])} <= holds for x in s["shared"])
+    assert chains > 50
+
+
 def make(i, registrar="R", hosting="H", routes=(), credentials=False):
     return {"id": i, "host": f"s{i}", "registrar": registrar, "hosting": hosting, "routes": [{"kind": k, "provider": p, "value": v} for k, p, v in routes], "credentials": credentials}
 

@@ -119,7 +119,7 @@ function showJob() {
 
 async function route(quiet = false) {
   if (!me) return;
-  const [page, id] = location.hash.replace(/^#\/?/, '').split('/');
+  const [page, id, ...more] = location.hash.replace(/^#\/?/, '').split('/');
   const key = PAGES[page] ? page : 'overview';
   document.querySelectorAll('.side nav a').forEach(a => a.toggleAttribute('aria-current', a.dataset.page === key));
   document.title = `${PAGES[key][0]} · VALAI`;
@@ -127,7 +127,7 @@ async function route(quiet = false) {
   if (!quiet) { view.innerHTML = '<p class="soft">Loading…</p>'; window.scrollTo(0, 0); }
   // Pages draw into a detached element, so a slow answer never overwrites a page opened later.
   const page_ = document.createElement('div');
-  try { await (key === 'sites' && id ? site(page_, Number(id)) : PAGES[key][1](page_, id)); }
+  try { await (key === 'sites' && id ? site(page_, Number(id)) : PAGES[key][1](page_, id, more)); }
   catch (e) { page_.innerHTML = `<div class="card"><h2>This page could not be loaded</h2><p class="error">${esc(e.message)}</p><button id="again">Try again</button></div>`; page_.querySelector('#again').onclick = () => route(); }
   if (token !== viewToken || !me) return;
   view.replaceChildren(page_);
@@ -255,7 +255,7 @@ async function site(root, id) {
   <div class="two"><div>
     <section class="card"><div class="answer"><div><span class="score">${a.level === 'Unrated' ? '–' : a.risk + '%'}</span></div><div>${tag(a.level)}<br>risk score</div><div><strong>${a.flag_count}</strong>of ${a.applicable} red flags apply</div><div><strong>${a.flag_percent}%</strong>red-flag percentage</div></div>
       <h3>${esc(a.category.label)}</h3><p>${esc(a.category.fraud_type)}. Confidence ${a.category.confidence}%. ${esc(a.category.why)}.</p>${a.category.ai ? `<p>Local AI suggests <b>${esc(a.category.ai.label)}</b>: ${esc(a.category.ai.reason)}</p>` : ''}
-      ${s.operator ? `<p>Linked to <a href="#/operators/${s.operator_id}">Operator ${esc(s.operator)}</a>.</p>` : ''}</section>
+      ${s.operator ? `<p>Linked to <a href="#/operators/${s.operator_id}">Operator ${esc(s.operator)}</a>. <a href="#/operators/${s.operator_id}/${s.id}">See why</a></p>` : ''}</section>
     <section class="card"><h2>Why it scored this way</h2><p class="soft">Each flag closes its weight's share of the gap to 100%. Reject a flag that is wrong and the score updates.</p>
       ${hits.map(f => `<div class="flag ${f.review === 'rejected' ? 'off' : ''}"><b class="w">${f.weight}</b><div><div class="t"><b>${esc(f.label)}</b></div><div class="wrap">${esc(f.reason)}</div></div>${canReview ? `<div class="actions">${f.review ? `<span>${tag(f.review === 'confirmed' ? 'Confirmed' : 'Rejected')}</span><button class="small" data-flag="${f.id}" data-d="clear">Undo</button>` : `<button class="small" data-flag="${f.id}" data-d="confirmed" aria-label="Confirm: ${esc(f.label)}">Confirm</button><button class="small" data-flag="${f.id}" data-d="rejected" aria-label="Reject: ${esc(f.label)}">Reject</button>`}</div>` : ''}</div>`).join('') || '<p>No red flags were found.</p>'}
       ${unknown.length ? `<details><summary>${plural(unknown.length, 'check')} could not be made</summary><p class="soft">${unknown.map(f => esc(f.label)).join('; ')}. These do not count for or against the site.</p></details>` : ''}</section>
@@ -296,7 +296,18 @@ function bindNear(root, near) {
   root.querySelectorAll('[data-near]').forEach(b => { const x = near[b.dataset.near]; b.onclick = () => decide(b, { kind: 'sites', a: String(x.a), b: String(x.b), decision: b.dataset.d }, 'Links updated.'); });
 }
 
-async function operators(root, id) {
+/** The chain that joins two sites, one plain sentence per step, and what would break it. */
+function explainLink(r, byId) {
+  const host = k => `<a href="#/sites/${k}">${esc(byId[k].host)}</a>`, code = x => `${fpName(x.type)} <span class="mono">${esc(x.value)}</span>`;
+  if (!r.linked) return '<p>VALAI does not link these two sites any more.</p>';
+  const via = r.steps.slice(0, -1).map(s => esc(byId[s.b].host));
+  const relies = r.relies_on.map(x => x.officer ? `the decision by ${esc(x.officer)}` : code(x));
+  return `<p><b>${via.length ? `They share no strong identifier directly. They are linked through ${via.join(', then ')}.` : 'They are linked directly.'}</b></p>
+    <ol class="plan">${r.steps.map(s => `<li><div class="wrap">${host(s.a)} and ${host(s.b)} ${s.shared.length ? `${esc(s.shared[0].meaning)}: <span class="mono">${esc(s.shared[0].value)}</span>. <span class="soft">${esc(s.shared[0].doubt)}</span>${s.shared.length > 1 ? `<br>They also share: ${s.shared.slice(1).map(code).join(', ')}.` : ''}${s.officer ? '<br>' : ''}` : ''}${s.officer ? `${s.shared.length ? 'They ' : ''}were joined by ${esc(s.officer.by)}, ${when(s.officer.at)}.` : ''}</div></li>`).join('')}</ol>
+    <p>${relies.length ? `<b>${relies.length === 1 ? 'This link depends on one thing' : 'This link breaks if any one of these is wrong'}:</b> ${relies.join('; ')}. Check ${relies.length === 1 ? 'it' : 'them'} before you confirm the operator.` : '<b>No single identifier decides this link.</b> Rejecting any one of them would leave the two sites linked.'}</p>`;
+}
+
+async function operators(root, id, [from, to] = []) {
   const d = await api('/operators'), byId = Object.fromEntries(d.sites.map(s => [s.id, s])), near = d.possible.filter(x => byId[x.a] && byId[x.b]);
   if (!d.operators.length) { root.innerHTML = head('Operators', 'Sites that share strong fingerprints are likely run by the same people.') + job + '<section class="card empty"><h2>No operators yet</h2><p>An operator appears when two captured sites share a merchant key, UPI ID, chat account or another strong identifier.</p></section>' + nearSection(near, byId); bindNear(root, near); return; }
   const o = d.operators.find(x => x.id === Number(id)) || d.operators[0], links = d.links.filter(l => l.operator_id === o.id), members = o.sites.map(x => byId[x]);
@@ -304,14 +315,31 @@ async function operators(root, id) {
   root.innerHTML = `${head('Operators', 'Sites that share strong fingerprints are likely run by the same people.')}${job}
     <div class="ops">${d.operators.map(x => `<button data-op="${x.id}" aria-pressed="${x === o}">Operator ${esc(x.label)} (${x.size})</button>`).join('')}</div>
     <section class="card"><div class="head"><div><h2>Operator ${esc(o.label)}: ${plural(o.size, 'site')}, ${plural(o.complaints, 'complaint')}</h2><p>${o.confirmed_at ? `${tag('Confirmed')} by ${esc(o.confirmed_by)}, ${when(o.confirmed_at)}. New sites with these fingerprints raise an alert.` : 'Check the shared identifiers below, then confirm that one operator is behind these sites.'}</p></div>${o.confirmed_at ? '' : '<button class="primary" id="confirm">Confirm operator</button>'}</div>
-      <div id="graph"></div><div class="legend"><span><i class="k1"></i>Website</span><span><i class="k2"></i>Strong fingerprint</span><span><i class="k3"></i>Supporting fingerprint</span></div></section>
+      <div id="graph"></div><div class="legend"><span><i class="k1"></i>Website</span><span><i class="k2"></i>Strong fingerprint</span><span><i class="k3"></i>Supporting fingerprint</span><span><i class="k4"></i>Chain explained below</span></div></section>
+    <section class="card"><h2>Why are two sites linked?</h2><div class="filters">${[['from', 'First site'], ['to', 'Second site']].map(([k, text]) => `<select id="${k}" aria-label="${text}">${members.map(s => `<option value="${s.id}">${esc(s.host)}</option>`).join('')}</select>`).join('')}</div><div id="why" aria-live="polite"></div></section>
     <section class="card"><h2>Takedown plan: ${plural(o.plan.steps.length, 'notice')} instead of ${o.plan.baseline}</h2><p class="soft">${o.plan.method === 'exact' ? 'No smaller set of notices stops every site.' : 'Chosen step by step, largest effect first.'} A site counts as stopped when it goes offline or when every payment route on it is blocked.</p>
       <ol class="plan">${o.plan.steps.map((x, n) => { const wait = x.sites.filter(k => byId[k].verification !== 'Confirmed').length; return `<li><div><b>${esc(x.target)}</b> <span class="soft">${esc(d.kinds[x.kind])}</span><br>Stops ${plural(x.newly_stopped.length, 'site')}${n ? ' more' : ''}: ${x.newly_stopped.map(k => esc(byId[k].host)).join(', ')}<br><span class="mono soft">${x.identifiers.map(esc).join(', ')}</span></div><div class="actions"><button data-step="${n}" ${wait ? 'disabled' : ''}>Draft notice</button>${wait ? `<span class="soft">${plural(wait, 'site')} to verify first</span>` : ''}</div></li>`; }).join('')}</ol></section>
     <section class="card scroll"><div class="head"><h2>Sites</h2>${pending.length ? '<div class="actions"><button id="tick">Tick all pending</button><button class="primary" id="accept" disabled>Accept ticked suggestions</button></div>' : ''}</div><table><thead><tr>${pending.length ? '<th><span class="soft">Tick</span>' : ''}<th>Site<th>Risk<th>Suggested type<th>Officer</thead><tbody>${members.map(s => `<tr>${pending.length ? `<td>${s.verification === 'Pending' ? `<input type="checkbox" value="${s.id}" aria-label="Select ${esc(s.host)}">` : ''}` : ''}<td class="wrap"><a href="#/sites/${s.id}">${esc(s.host)}</a><td>${tag(s.level)} ${s.risk}%<td>${esc(s.category)}<td>${tag(s.verification)}</tr>`).join('')}</tbody></table></section>
     <section class="card scroll"><h2>Evidence for each link</h2><table><thead><tr><th>Shared identifier<th>Strength<th class="num">Sites<th></thead><tbody>${links.sort((a, b) => (a.strength < b.strength ? 1 : -1) || b.sites.length - a.sites.length).map(l => `<tr><td><b>${fpName(l.type)}</b> <span class="soft">${esc(l.detail)}</span><br><span class="mono">${esc(l.value)}</span><td>${nice(l.strength)}<td class="num">${l.sites.length}<td>${l.rejected ? tag('Rejected') : `<button class="small danger" data-t="${esc(l.type)}" data-v="${esc(l.value)}">Not evidence</button>`}</tr>`).join('')}</tbody></table></section>
     ${nearSection(near, byId)}
     ${d.decisions.length ? `<section class="card"><h2>Link decisions</h2>${d.decisions.map((x, n) => `<div class="flag"><b class="w"></b><div class="wrap">${x.decision === 'approve' ? 'Joined' : 'Rejected'}: ${x.kind === 'sites' ? `${esc(byId[x.a]?.host)} and ${esc(byId[x.b]?.host)}` : `${fpName(x.a)} <span class="mono">${esc(x.b)}</span>`}<br><span class="soft">${esc(x.by)}, ${when(x.at)}</span></div><button class="small" data-undo="${n}">Undo</button></div>`).join('')}</section>` : ''}`;
-  drawOperator(root.querySelector('#graph'), members, links.filter(l => !l.rejected), fpName);
+  const draw = chain => drawOperator(root.querySelector('#graph'), members, links.filter(l => !l.rejected), fpName, chain);
+  const first = root.querySelector('#from'), second = root.querySelector('#to'), why = root.querySelector('#why');
+  const has = k => o.sites.includes(Number(k));
+  first.value = has(from) ? from : o.sites[0];
+  second.value = has(to) && to !== first.value ? to : o.sites.find(k => k !== Number(first.value));
+  const explain = async () => {
+    const a = first.value, b = second.value;
+    if (a === b) { why.innerHTML = '<p>Choose two different sites.</p>'; return draw([]); }
+    let r, text;
+    try { r = await api(`/links/explain?a=${a}&b=${b}`); text = explainLink(r, byId); } catch (e) { text = `<p class="error">${esc(e.message)}</p>`; }
+    if (first.value !== a || second.value !== b) return; // a newer choice is already loading
+    why.innerHTML = text; draw(r?.steps ?? []);
+  };
+  // The choice is kept in the address, so a background refresh does not lose it.
+  const choose = () => { history.replaceState(null, '', `#/operators/${o.id}/${first.value}/${second.value}`); explain(); };
+  first.onchange = choose; second.onchange = choose;
+  await explain();
   root.querySelectorAll('[data-op]').forEach(b => { b.onclick = () => { location.hash = '#/operators/' + b.dataset.op; }; });
   root.querySelector('#confirm')?.addEventListener('click', async e => {
     const v = await ask(`Confirm Operator ${o.label}`, `<p>You confirm that one operator is behind ${plural(o.size, 'site')}, based on the shared identifiers.</p><label class="field">Remarks<textarea name="remarks" rows="3" maxlength="2000"></textarea></label>`, 'Confirm operator');

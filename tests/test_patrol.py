@@ -95,6 +95,16 @@ def test_rejecting_a_flag_lowers_the_score(patrol):
     assert patrol.post(url, json={"flag": "nope", "decision": "rejected"}).status_code == 404
 
 
+def test_a_link_through_another_site_is_explained(patrol):
+    ids = {h: s["id"] for h, s in by_host(patrol).items()}
+    explain = lambda a, b: get(patrol, f"/links/explain?a={ids[a + '.example']}&b={ids[b + '.example']}")
+    why = explain("kaasu-now", "securepay-desk")
+    assert [s["shared"][0]["type"] for s in why["steps"]] == ["chat_widget", "merchant_key"]
+    assert [x["type"] for x in why["relies_on"]] == ["chat_widget", "merchant_key"]
+    assert explain("kaasu-now", "kaveri-handlooms") == {"linked": False, "steps": [], "relies_on": []}
+    assert patrol.get("/api/links/explain?a=1&b=9999").status_code == 404
+
+
 def test_rejecting_a_fingerprint_splits_the_operator_and_undo_restores_it(patrol):
     link = next(x for x in get(patrol, "/operators")["links"] if x["type"] == "backend")
     body = {"kind": "fingerprint", "a": link["type"], "b": link["value"]}
@@ -196,7 +206,7 @@ def test_unsafe_addresses_cannot_be_added(patrol, url):
 def test_access_rules(patrol):
     from fastapi.testclient import TestClient
     outsider = TestClient(patrol.app, headers={"X-VALAI": "1"})
-    for path in ("/sites", "/complaints", "/operators", "/notices", "/audit", "/rules", "/export/csv", "/status", "/evidence/abc", "/indicators", "/unclear", "/demo/accuracy"):
+    for path in ("/sites", "/complaints", "/operators", "/notices", "/audit", "/rules", "/export/csv", "/status", "/evidence/abc", "/indicators", "/unclear", "/links/explain?a=1&b=2", "/demo/accuracy"):
         assert outsider.get("/api" + path).status_code == 401, path
     assert outsider.post("/api/setup", json={"username": "second", "password": PASSWORD}).status_code == 409
     assert TestClient(patrol.app).post("/api/login", json={"username": "chief", "password": PASSWORD}).status_code == 403

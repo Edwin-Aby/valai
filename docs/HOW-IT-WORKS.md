@@ -141,6 +141,15 @@ If a site simply switches to a new merchant account, VALAI remembers the old one
 
 This is a **graph**: dots (sites) joined by lines (shared identifiers).
 
+**Why are two sites linked?** Two sites in a group may share nothing directly. On the **Operators** page you can choose any two, and VALAI shows the chain between them (function `explain`). For example:
+
+1. `kaasu-now.example` and `rapidcash-loans.example` use the same customer chat account.
+2. `rapidcash-loans.example` and `securepay-desk.example` take payments into the same merchant account.
+
+So `kaasu-now` and `securepay-desk` are linked *through* `rapidcash-loans`. To find the chain, VALAI starts at the first site and spreads outwards one step at a time until it reaches the second. This is called a **shortest path** search, the same idea a map app uses to find a route. When two chains are equally short, it picks the one with stronger identifiers.
+
+A chain is only as strong as its weakest step. So each step also names an innocent explanation to rule out, and VALAI says what the link **depends on**. It finds this by removing one identifier and linking everything again. If the two sites come apart, the link depended on it.
+
 **In our example** the site joins **Operator A**, with 11 sites. Nine share the merchant key. The other two take money through a UPI ID, but use the same chat account as the rest. Without that account the group would split.
 
 The honest shop `kaveri-handlooms.example` uses the same server and the same payment company, but its own merchant key. It stays out.
@@ -263,6 +272,7 @@ Start VALAI with `uv run python -m valai --demo`, create an account, and load th
 3. **See the watch work.** On **Overview**, press **Put a new Operator A site online** and wait for the alert.
 4. **Measure the linking.** At the bottom of **Overview**, press **Measure linking accuracy** and look at which cases go wrong.
 5. **Settle an unclear name.** On **Overview**, press **Add 4 messy complaints**, then open **Complaints**. Two are read without help. Two ask you which website is meant.
+6. **Follow a chain.** On **Operators**, under *Why are two sites linked?*, choose `kaasu-now.example` and `securepay-desk.example`. Which step would you check first?
 
 ## What VALAI cannot do yet
 

@@ -1,8 +1,9 @@
 """Graph analyst: groups sites into operators and finds the fewest notices that stop each operator."""
 
+import heapq
 import re
 from collections import defaultdict
-from itertools import combinations
+from itertools import combinations, pairwise
 
 from . import db
 
@@ -13,6 +14,16 @@ LINK_ORDER = ("merchant_key", "upi", "crypto", "bot_token", "backend", "bank_acc
 # Settings copied from instructions and never filled in. They say nothing about who runs a site.
 SAMPLE = re.compile(r"_test_|placeholder|x{8,}|^(your|my|example|sample)-(firebase-)?(project|app)(-(id|name))?$", re.IGNORECASE)
 CODE_SETTINGS = ("merchant_key", "backend", "chat_widget", "analytics", "ad_pixel")
+# What sharing each strong identifier means, and the innocent explanation an officer should rule out.
+MEANING = {
+    "merchant_key": ("take card and online payments into the same merchant account", "The payment company knows who owns it."),
+    "upi": ("ask for money to the same UPI ID", "The person behind it could be collecting for more than one group."),
+    "crypto": ("ask for money to the same crypto wallet", "The wallet could belong to a service that several people use."),
+    "bot_token": ("contain the access code of the same Telegram bot", "A scam kit sold to several people could contain the same bot."),
+    "backend": ("are connected to the same online data project", "One developer could have built both sites for different clients."),
+    "bank_account": ("ask for money to the same bank account", "The account could be rented out to more than one group."),
+    "chat_widget": ("use the same customer chat account", "One web designer could have set it up for different clients, or a page could have been copied."),
+}
 
 
 class Groups:
@@ -37,6 +48,28 @@ class Groups:
         return list(out.values())
 
 
+def _evidence(items, prints, decisions, excluded):
+    """Identifiers that may link sites, as {(type, value): sites}, and the merchant keys each site uses or used."""
+    by_print, accounts, honest = defaultdict(set), defaultdict(set), set()
+    rejected = {(d["a"], d["b"]) for d in decisions if d["kind"] == "fingerprint" and d["decision"] == "reject"}
+    for p in prints:
+        key = (p["type"], p["value"])
+        if p["site_id"] in excluded:
+            if p.get("current", 1):
+                honest.add(key)
+        elif p["site_id"] in items:
+            if p.get("current", 1):
+                by_print[key].add(p["site_id"])
+            if p["type"] == "merchant_key":
+                accounts[p["site_id"]].add(key)
+
+    def usable(key):
+        return key not in honest and key not in rejected and not (key[0] in CODE_SETTINGS and SAMPLE.search(key[1]))
+
+    return ({k: v for k, v in by_print.items() if len(v) > 1 and usable(k)},
+            defaultdict(set, {s: {k for k in keys if usable(k)} for s, keys in accounts.items()}))
+
+
 def link(site_ids, prints, strength, decisions=(), excluded=()):
     """Group sites. Strong shared identifiers join sites; weaker ones only suggest a possible link.
 
@@ -48,28 +81,10 @@ def link(site_ids, prints, strength, decisions=(), excluded=()):
     sites, but an earlier merchant key still counts as the site's own. excluded: sites cleared as benign, whose identifiers are not
     evidence of a scam operator (a phishing page often copies the real site's analytics ID).
     """
-    excluded = set(excluded)
-    items = [s for s in site_ids if s not in excluded]
-    groups, by_print, honest = Groups(items), defaultdict(set), set()
-    rejected = {(d["a"], d["b"]) for d in decisions if d["kind"] == "fingerprint" and d["decision"] == "reject"}
+    items = set(site_ids) - set(excluded)
+    groups = Groups(sorted(items))
     pairs = {(int(d["a"]), int(d["b"])): d["decision"] for d in decisions if d["kind"] == "sites"}
-    accounts = defaultdict(set)  # merchant keys each site uses or used
-    for p in prints:
-        key = (p["type"], p["value"])
-        if p["site_id"] in excluded:
-            if p.get("current", 1):
-                honest.add(key)
-        elif p["site_id"] in groups.parent:
-            if p.get("current", 1):
-                by_print[key].add(p["site_id"])
-            if p["type"] == "merchant_key":
-                accounts[p["site_id"]].add(key)
-
-    def evidence(key):
-        return key not in honest and key not in rejected and not (key[0] in CODE_SETTINGS and SAMPLE.search(key[1]))
-
-    usable = {k: v for k, v in by_print.items() if len(v) > 1 and evidence(k)}
-    accounts = defaultdict(set, {s: {k for k in keys if evidence(k)} for s, keys in accounts.items()})
+    usable, accounts = _evidence(items, prints, decisions, set(excluded))
 
     def join(a, b):
         both = accounts[groups.find(a)] | accounts[groups.find(b)]
@@ -110,6 +125,59 @@ def link(site_ids, prints, strength, decisions=(), excluded=()):
         if pairs.get((a, b)) != "reject":
             possible.append({"a": a, "b": b, "conflict": (a, b) in conflicts, "shared": [{"type": t, "value": v} for t, v in sorted(keys)]})
     return sorted((sorted(s) for s in groups.sets() if len(s) > 1), key=lambda s: (-len(s), s)), possible
+
+
+def explain(a: int, b: int, site_ids, prints, strength, decisions=(), excluded=()) -> dict | None:
+    """Why link() put sites a and b in one group, or None when it did not. Takes the same facts as link().
+
+    steps: the shortest chain from a to b, preferring stronger identifiers. Each step names two sites and what they
+    share, or the officer who joined them. relies_on: steps the link cannot do without. Each is found by linking
+    again without that one piece of evidence.
+    """
+    def group_of(decided):
+        return next((set(c) for c in link(site_ids, prints, strength, decided, excluded)[0] if a in c and b in c), None)
+
+    group = group_of(decisions)
+    if a == b or not group:
+        return None
+    rank = {kind: i for i, kind in enumerate(LINK_ORDER)}
+    shared = {k: v & group for k, v in _evidence(group, prints, decisions, set(excluded))[0].items() if strength.get(k[0]) == "strong"}
+    joined = {(int(d["a"]), int(d["b"])): d for d in decisions if d["kind"] == "sites" and d["decision"] == "approve"}
+
+    def neighbours(site):
+        for key, members in shared.items():
+            if site in members:
+                yield from ((other, rank.get(key[0], len(rank))) for other in members - {site})
+        for pair in joined:
+            if site in pair and set(pair) <= group:
+                yield pair[pair[0] == site], len(rank) + 1
+
+    queue, seen = [(0, 0, (a,))], set()
+    while queue:
+        length, doubt, path = heapq.heappop(queue)
+        here = path[-1]
+        if here == b:
+            break
+        if here in seen:
+            continue
+        seen.add(here)
+        for other, cost in neighbours(here):
+            if other not in seen:
+                heapq.heappush(queue, (length + 1, doubt + cost, (*path, other)))
+    steps, relies_on = [], []
+    for x, y in pairwise(path):
+        keys = sorted((k for k, v in shared.items() if x in v and y in v), key=lambda k: (rank.get(k[0], len(rank)), k))
+        officer = joined.get((min(x, y), max(x, y)))
+        steps.append({"a": x, "b": y, "shared": [{"type": t, "value": v, "meaning": MEANING.get(t, ("share the same identifier", ""))[0],
+                                                "doubt": MEANING.get(t, ("", "It has not been studied how often honest sites share this."))[1]} for t, v in keys],
+                      "officer": {"by": officer["by"], "at": officer["at"]} if officer else None})
+        without = [d for d in decisions if d is not officer]
+        if officer and not group_of(without):
+            relies_on.append({"officer": officer["by"]})
+        for t, v in keys:
+            if not group_of([*decisions, {"kind": "fingerprint", "a": t, "b": v, "decision": "reject"}]) and {"type": t, "value": v} not in relies_on:
+                relies_on.append({"type": t, "value": v})
+    return {"steps": steps, "relies_on": relies_on}
 
 
 def assign_operators(clusters):

@@ -506,6 +506,14 @@ def create_app(lab=None):
         refresh()
         return {"ok": True}
 
+    @app.get("/api/links/explain")
+    def explain_link(a: int, b: int, _: User):
+        recs = pipeline.records()
+        if a not in recs or b not in recs or a == b:
+            raise HTTPException(404, "Choose two different sites")
+        found = graph.explain(a, b, *pipeline.link_facts(recs, config.load()))
+        return {"linked": bool(found), **(found or {"steps": [], "relies_on": []})}
+
     @app.post("/api/links")
     def decide_link(body: LinkDecision, user: User):
         a, b = body.a, body.b

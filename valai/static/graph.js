@@ -7,8 +7,9 @@ const el = (name, attrs, parent, text) => {
   return e;
 };
 
-/** Draw one operator: sites on an outer ellipse, shared fingerprints inside, a line for each piece of evidence. */
-export function drawOperator(box, sites, links, nameOf) {
+/** Draw one operator: sites on an outer ellipse, shared fingerprints inside, a line for each piece of evidence.
+ *  chain: steps between two sites, drawn thicker. */
+export function drawOperator(box, sites, links, nameOf, chain = []) {
   const W = 1000, H = Math.max(420, 200 + Math.ceil(sites.length / 2) * 52), cx = W / 2, cy = H / 2;
   const svg = el('svg', { viewBox: `0 0 ${W} ${H}`, class: 'graph', role: 'img', 'aria-label': `${sites.length} sites joined by ${links.length} shared identifiers. The same facts are in the tables below.` });
   const at = new Map();
@@ -22,7 +23,9 @@ export function drawOperator(box, sites, links, nameOf) {
   hubs.forEach((l, i) => { l.x = cx + (hubs.length > 3 ? (i % 2 ? 46 : -46) : 0); l.y = hubs.length === 1 ? cy : 85 + i * (H - 170) / (hubs.length - 1); });
   for (const l of hubs) for (const id of l.sites) {
     const p = at.get(id);
-    if (p) el('line', { x1: l.x, y1: l.y, x2: p.x, y2: p.y, stroke: l.strength === 'strong' ? '#c58a12' : '#9fb0c0', 'stroke-width': l.strength === 'strong' ? 1.6 : 1, 'stroke-dasharray': l.strength === 'strong' ? '' : '4 4', opacity: .75 }, svg);
+    if (!p) continue;
+    const solid = l.strength === 'strong', used = chain.some(s => (s.a === id || s.b === id) && s.shared[0]?.type === l.type && s.shared[0].value === l.value);
+    el('line', { x1: l.x, y1: l.y, x2: p.x, y2: p.y, stroke: used ? '#17324d' : solid ? '#c58a12' : '#9fb0c0', 'stroke-width': used ? 5 : solid ? 1.6 : 1, 'stroke-dasharray': solid ? '' : '4 4', opacity: used ? 1 : .75, ...(used && { class: 'used' }) }, svg);
   }
   for (const s of sites) {
     const p = at.get(s.id), a = el('a', { href: `#/sites/${s.id}` }, svg);

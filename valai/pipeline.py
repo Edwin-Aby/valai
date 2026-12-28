@@ -74,13 +74,17 @@ def rules(lab=None):
     return cfg
 
 
+def link_facts(recs, cfg):
+    """Everything graph.link needs, from stored facts."""
+    return (list(recs), [p for r in recs.values() for p in r["prints"]], cfg["link_strength"],
+            db.rows("SELECT * FROM link_decisions"), [i for i, r in recs.items() if r["verdict"] == "benign"])
+
+
 def refresh(lab=None):
     """Rebuild operators and scores from stored facts. Safe to call after any change."""
     with _refresh_lock:
         cfg, recs = rules(lab), records()
-        prints = [p for r in recs.values() for p in r["prints"]]
-        benign = [i for i, r in recs.items() if r["verdict"] == "benign"]
-        clusters, possible = graph.link(list(recs), prints, cfg["link_strength"], db.rows("SELECT * FROM link_decisions"), benign)
+        clusters, possible = graph.link(*link_facts(recs, cfg))
         graph.assign_operators(clusters)
         for s in db.rows("SELECT id, operator_id FROM sites"):
             if s["id"] in recs:
