@@ -382,13 +382,15 @@ def test_ordinary_names_carry_no_false_clue(host):
 
 
 @pytest.mark.parametrize("host", [
-    "quickrupee-9.com", "hdfcbank-login.com", "easy-loan.in", "casino-chennai.com", "satta-live.com", "crypto-profit.com", "nila-loan-help.com"])
+    "quickrupee-9.com", "hdfcbank-login.com", "easy-loan.in", "casino-chennai.com", "satta-live.com", "crypto-profit.com", "nila-loan-help.com",
+    "sbi-kyc.com", "securefacebook-login.com", "eb-cut-notice.com", "aadhaar-loan.com"])
 def test_clues_of_different_kinds_make_a_strong_pick(host):
     assert chooser().judge(host)[0] >= watch.STRONG
 
 
 @pytest.mark.parametrize("host", [
-    "royal-casino.com", "bet-casino.com", "city-recruit.jp", "india-host.com", "madurai-bakery.in", "indianapolis-casino.com", "nila-bakery.com"])
+    "royal-casino.com", "bet-casino.com", "city-recruit.jp", "india-host.com", "madurai-bakery.in", "indianapolis-casino.com", "nila-bakery.com",
+    "facebook-fans.com", "lic-agent-madurai.com", "aadhaar-centre.com", "foodbank-salem.com", "nova-42c9eb.com", "casino-bonus.com", "facebook.com"])
 def test_one_kind_of_clue_is_only_a_weak_pick(host):
     """Each of these was, or could be, an honest site flagged by coincidence."""
     assert chooser().judge(host)[0] < watch.STRONG
@@ -408,6 +410,9 @@ def test_choosing_new_names_is_no_worse_than_before():
     assert r["chosen"] >= 21
     assert r["strong"]["scams"] >= 16
     assert r["strong"]["honest"] <= 2
+    assert len(newnames.strong(newnames.PRACTICE_SCAMS)) >= 24
+    assert len(newnames.strong(newnames.EXAM_SCAMS)) >= 20
+    assert len(newnames.strong(newnames.EXAM_HONEST)) <= 2
     assert [group for group, missed in r["missed"].items() if missed] == ["gives no hint"]
 
 

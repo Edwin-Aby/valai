@@ -172,6 +172,10 @@ def test_officer_journey(server):
         expect(page.locator("#round tbody tr").first).to_contain_text("Operator A")
         shot("newsites")
         expect(page.get_by_role("button", name="Read real names")).to_be_visible()  # not pressed: tests stay offline
+        page.get_by_label("Invented names").fill("sbi-kyc-update\nlakshmi-sweets")
+        click("Check these names")
+        expect(page.locator("#tried tbody tr").first).to_contain_text("Strong")
+        expect(page.locator("#tried tbody tr").last).to_contain_text("No clue")
         go("alerts")
         shot("alerts")
 

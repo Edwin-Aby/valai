@@ -232,7 +232,7 @@ Both run only while VALAI is running.
 | Imitates a protected name | 5 | `rnarina-bank` |
 | Almost the same as a known operator's site | 5 | `quickrupee-3` |
 | One changed letter in a name with a hyphen, which is often a coincidence | 3 | `nila-powar` |
-| A word common in scams; two if they are about different things | 2 each | `crypto-profit-now` |
+| A word common in scams, or a brand scammers copy; two if they are of different kinds | 2 each | `crypto-profit-now`, `sbi-kyc-update` |
 | A scam word plus a sign the site is meant for India | 2 more | `instant-loan-tamil` |
 | A word known operators have used more than once (1 if it is also the scam word) | 2 | `nila-...` |
 
@@ -259,12 +259,28 @@ In one try it read 10,592 names, logged within about two minutes. 68 had a clue.
 | A scam word and a sign of India | `easy-loan.in` | Yes |
 | Scam words about two different things | `crypto-profit.com` | Yes |
 | Looks like a protected name | `hdfcbank-login.com` | Yes |
+| A copied brand and nothing else | `facebook-fans.com` | No, fans and shops use brand names too |
+| A copied brand and a scam word | `sbi-kyc.com` | Yes |
 
-The rule was built using one set of real names, then tested once on 21,578 others. The old rule flagged 145 of those. The new one gives 5 strong picks and 140 weak ones.
+The rule was built using one set of real names, then tested once on 21,578 others. The old rule flagged 145 of those. This one gave 5 strong picks and 140 weak ones.
 
 **What it costs.** On the pretend list, 16 of the 26 scams are strong. Another 5 are weak and 5 give no hint. Two honest names are strong too, such as `trichy-home-loans`, because an honest local lender looks like a fake one by name alone. Weak names go lower on the list but are not thrown away, so the 25 visits still reach the same 21 scams.
 
-**What the numbers do not say.** Nobody opened these real sites, so we know the list is shorter, not how many scams are on it or were left off. One gap we could see: several names that look like imitations of Facebook or Instagram got no strong clue, because those brands are not on VALAI's list of protected names.
+**What the numbers do not say.** Nobody opened these real sites, so we know the list is shorter, not how many scams are on it or were left off. One gap we could see: several names that look like imitations of Facebook or Instagram got no strong clue.
+
+**Catching more: a word list made for names.** That gap had a simple cause. VALAI was using its list for reading *pages*, and pages and names do not talk alike. A page says "verify your account", but a name says `bank-kyc-verify`. So `NAME_WORDS` in [`valai/watch.py`](../valai/watch.py) is a second list, with brands scammers copy (SBI, LIC, Facebook, WhatsApp), account words (KYC, verify, block), papers (PAN, Aadhaar), rewards, refunds and more.
+
+| Test | Before | Now |
+|---|---|---|
+| 28 invented scams, written before the change and used once | 5 strong | 20 strong |
+| 20 invented honest names that are hard to judge | 0 strong | 2 strong |
+| 23,940 real names not seen before | 8 strong sites | 10 strong sites |
+
+This trade has a name. **Recall** is how many of the scams you catch. **Precision** is how many of your picks really are scams. Catching more usually means more mistakes, so both must be measured. Here the mistakes include `income-tax-consultant-kovai`, which could be an honest accountant.
+
+Two things went wrong on the way. "Bonus" beside "casino" looked like two clues, but casinos always offer a bonus, so now they count as one. And "eb" (electricity board) appeared by accident inside computer codes such as `5eb`, so a one- or two-letter word must now stand alone.
+
+The same author wrote the exam and the rule, so your own names are a fairer test. Try them under **New sites**, *Test your own names*.
 
 ## How accurate is the linking?
 
@@ -316,6 +332,7 @@ Start VALAI with `uv run python -m valai --demo`, create an account, and load th
 5. **Settle an unclear name.** On **Overview**, press **Add 4 messy complaints**, then open **Complaints**. Two are read without help. Two ask you which website is meant.
 6. **Follow a chain.** On **Operators**, under *Why are two sites linked?*, choose `kaasu-now.example` and `securepay-desk.example`. Which step would you check first?
 7. **Look at the real internet, safely.** On **New sites**, press **Read real names**. Which names would you skip, and why? Do not open any of them.
+8. **Beat the rule.** On **New sites**, under *Test your own names*, type five scam names and five honest ones. Which scams get through? Which honest names are picked?
 
 ## What VALAI cannot do yet
 

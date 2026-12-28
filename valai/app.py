@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import capture, config, db, extract, graph, ingest, llm, pipeline, reports
+from . import capture, config, db, extract, graph, ingest, llm, pipeline, reports, watch
 
 IDLE_SECONDS = 30 * 60
 STATIC = Path(__file__).parent / "static"
@@ -98,6 +98,10 @@ class BulkReview(BaseModel):
 class FlagReview(BaseModel):
     flag: str
     decision: Literal["confirmed", "rejected", "clear"]
+
+
+class NameList(BaseModel):
+    names: list[Annotated[str, Field(pattern=r"^[A-Za-z0-9.-]{1,253}$")]] = Field(min_length=1, max_length=50)
 
 
 class Toggle(BaseModel):
@@ -640,6 +644,11 @@ def create_app(lab=None):
     def real_names(_: User):
         """The last sample of real names. None of them was visited."""
         return pipeline.recall("real_names")
+
+    @app.post("/api/names/try")
+    def try_names(body: NameList, _: User):
+        """Judge names someone typed. Nothing is saved and nothing is visited."""
+        return watch.rank(dict.fromkeys((n.lower() for n in body.names), "Typed"), pipeline.chooser(pipeline.rules(lab)))
 
     @app.post("/api/alerts/seen")
     def alerts_seen(user: User):

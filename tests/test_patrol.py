@@ -209,11 +209,21 @@ def test_unsafe_addresses_cannot_be_added(patrol, url):
     assert patrol.post("/api/sites", json={"url": url}).status_code == 400
 
 
+def test_typed_names_are_judged_but_not_kept(patrol):
+    before = len(get(patrol, "/sites"))
+    r = patrol.post("/api/names/try", json={"names": ["lakshmi-sweets", "SBI-kyc-update"]}).json()
+    assert [(x["host"], x["strong"]) for x in r] == [("sbi-kyc-update", True), ("lakshmi-sweets", False)]
+    assert len(get(patrol, "/sites")) == before
+    for bad in ([], ["two words"], ["<b>"], ["a"] * 51):
+        assert patrol.post("/api/names/try", json={"names": bad}).status_code == 422
+
+
 def test_access_rules(patrol):
     from fastapi.testclient import TestClient
     outsider = TestClient(patrol.app, headers={"X-VALAI": "1"})
     for path in ("/sites", "/complaints", "/operators", "/notices", "/audit", "/rules", "/export/csv", "/status", "/evidence/abc", "/indicators", "/unclear", "/watch", "/names", "/links/explain?a=1&b=2", "/demo/accuracy"):
         assert outsider.get("/api" + path).status_code == 401, path
+    assert outsider.post("/api/names/try", json={"names": ["a"]}).status_code == 401
     assert outsider.post("/api/setup", json={"username": "second", "password": PASSWORD}).status_code == 409
     assert TestClient(patrol.app).post("/api/login", json={"username": "chief", "password": PASSWORD}).status_code == 403
     assert TestClient(patrol.app, base_url="http://evil.com").get("/api/me").status_code == 400

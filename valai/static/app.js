@@ -418,9 +418,24 @@ function realNamesCard(r) {
     <p class="soft">The log service will see this computer's internet address, as any website does. This uses about 15 MB.</p><button id="names">Read real names</button>${found}</section>`;
 }
 
+const tryNamesCard = `<section class="card"><h2>Test your own names</h2><p>Think like a scammer, then like an honest shop. Invent names of both kinds, one on each line, and see which ones VALAI would pick.</p>
+  <form id="try"><label class="field">Invented names<textarea name="names" rows="5" required placeholder="easy-loan-chennai&#10;lakshmi-sweets"></textarea></label><button>Check these names</button></form>
+  <p class="soft">Nothing is saved and nothing is visited.</p><div id="tried" aria-live="polite"></div></section>`;
+async function tryNames(e) {
+  e.preventDefault();
+  const names = new FormData(e.target).get('names').split('\n').map(n => n.trim()).filter(Boolean);
+  const wrong = names.find(n => !/^[A-Za-z0-9.-]{1,253}$/.test(n));
+  if (!names.length || wrong || names.length > 50) return toast(wrong ? `"${wrong}" is not a website name. Use letters, numbers, dots and hyphens, without spaces.` : 'Type between 1 and 50 names.', true);
+  const found = await act(e.target.querySelector('button'), () => post('/names/try', { names }));
+  if (!found) return;
+  const level = x => x.strong ? tag('Strong', 'Critical') : x.score ? tag('Weak', 'Medium') : tag('No clue');
+  document.getElementById('tried').innerHTML = `<div class="scroll"><table><thead><tr><th>Name<th>Pick<th>Clues in the name</thead><tbody>${found.map(x => `<tr><td class="wrap">${esc(x.host)}<td>${level(x)}<td>${x.reasons.map(esc).join('<br>') || 'None'}</tr>`).join('')}</tbody></table></div>`;
+}
+
 async function newSites(root) {
   const [round, real] = await Promise.all([api('/watch'), api('/names')]);
-  root.innerHTML = `${head('New sites', 'Finding scam sites before anyone complains.', '<button class="primary" id="watch">Look for new sites</button>')}${job}${watchCard(round)}${realNamesCard(real)}`;
+  root.innerHTML = `${head('New sites', 'Finding scam sites before anyone complains.', '<button class="primary" id="watch">Look for new sites</button>')}${job}${watchCard(round)}${tryNamesCard}${realNamesCard(real)}`;
+  root.querySelector('#try').onsubmit = tryNames;
   root.querySelector('#watch').onclick = async e => { if (await act(e.target, () => post('/jobs/watch'), 'Looking for new sites by known operators.')) poll(); };
   root.querySelector('#names').onclick = async e => { if (await act(e.target, () => post('/jobs/names'), 'Reading a public log. This takes about 20 seconds.')) poll(); };
 }
