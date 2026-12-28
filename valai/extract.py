@@ -55,6 +55,12 @@ def split_host(host):
     return f"{parts.domain}.{parts.suffix}" if parts.domain and parts.suffix else None
 
 
+def split_site(host):
+    """Like split_host, but on free hosting each customer is a site: offer.pages.dev, not pages.dev."""
+    parts = _suffix(host.lower().rstrip("."), include_psl_private_domains=True)
+    return f"{parts.domain}.{parts.suffix}" if parts.domain and parts.suffix else split_host(host)
+
+
 def _platform(domain, host, path):
     kind = PLATFORMS.get(domain)
     if not kind:

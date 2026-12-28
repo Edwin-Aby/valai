@@ -221,7 +221,7 @@ VALAI never sends anything. After the signed letter goes out by official channel
 **File:** [`valai/pipeline.py`](../valai/pipeline.py), class `Patrol`
 
 - **Re-check.** Sites confirmed as fraud are visited again every 24 hours, and an alert shows what changed.
-- **Watch.** Every 6 hours VALAI reads lists of new domains and visits up to 25 of them, the likeliest first. If one carries a known operator's fingerprint, it raises an alert, even before anyone has complained. If that site uses a different merchant account, the alert says it *may* belong to the operator. The demo has a pretend list. The real internet needs a real one, which is not connected yet.
+- **Watch.** Every 6 hours VALAI reads lists of new domains and visits up to 25 of them, the likeliest first. If one carries a known operator's fingerprint, it raises an alert, even before anyone has complained. If that site uses a different merchant account, the alert says it *may* belong to the operator. The demo has a pretend list. No real list is connected to this automatic watch yet.
 
 Both run only while VALAI is running.
 
@@ -237,6 +237,14 @@ Both run only while VALAI is running.
 It sorts by points and visits from the top. Names with a clue that do not fit wait for the next round. This is called **triage**: like a hospital, it cannot see everyone at once, so it decides who goes first. A clue only earns a visit. Whether a site belongs to an operator is still decided by its fingerprint.
 
 **Does it work?** On a pretend list of 3,044 names with 26 scams ([`lab/newnames.py`](../lab/newnames.py)), taking the first 25 finds 0 scams. Choosing finds 21. The other 4 visits go to honest names such as `trichy-home-loans`, and the 5 scams it misses have names that give no hint, such as `blue-lotus-desk`. The same person invented the list and the rule, so expect less on real names.
+
+**Trying it on real names, without visits** ([`valai/certlog.py`](../valai/certlog.py)). On the **New sites** page, **Read real names** opens the newest pages of a public certificate log. Think of a notebook that anyone may read: VALAI copies out the website names and ranks them, but it never goes to the websites. Only the log service sees your computer's internet address.
+
+In one try it read 10,592 names, logged within about two minutes. 68 had a clue. That taught us three things:
+
+- **Most clues are false alarms.** Many names were foreign betting sites. One ordinary-looking name was flagged only because it is one letter away from "indiapost". Honest names far outnumber scams, so even a good rule mostly finds honest ones. This is called the **base rate** problem.
+- **Free hosting hides names.** On `offer.pages.dev`, the telling part is `offer`, not `pages.dev`. VALAI now looks at the right part.
+- **A certificate is not always a new site.** Old sites renew theirs every few weeks or months, and the log does not say which is which.
 
 ## How accurate is the linking?
 
@@ -271,6 +279,7 @@ They pull against each other. Linking on weaker clues finds more, but makes more
 | `valai/app.py` | The **server**: answers the web page's requests and checks who is allowed to do what |
 | `valai/static/` | The pages you see in your browser |
 | `valai/pipeline.py` | The conductor: runs steps 2 to 8 in order, visiting four sites at a time |
+| `valai/watch.py`, `valai/certlog.py` | Choose which new names to visit first, and read real names from a public log |
 | `valai/config.py`, `valai/rules.json` | The editable rules, checked before they are saved |
 | `tests/` | Automatic checks that the program still does what it should |
 
@@ -282,10 +291,11 @@ Start VALAI with `uv run python -m valai --demo`, create an account, and load th
 
 1. **See why linking matters.** Open **Operators**, choose **Operator A**, and find *Chat widget account* under *Evidence for each link*. Press **Not evidence**. The 11 sites split into 9 and 2. Then press **Undo** under *Link decisions*.
 2. **See a score change.** Open `rapidcash-loans.example` under **Sites** and press **Reject** on the top red flag. The score drops. Press **Undo**.
-3. **See the watch work.** On **Overview**, press **Put a new Operator A site online** and wait for the alert. Then open *See the names and why they were chosen* at the bottom of **Alerts**.
+3. **See the watch work.** On **Overview**, press **Put a new Operator A site online** and wait for the alert. Then open **New sites** and *See the names and why they were chosen*.
 4. **Measure the linking.** At the bottom of **Overview**, press **Measure linking accuracy** and look at which cases go wrong.
 5. **Settle an unclear name.** On **Overview**, press **Add 4 messy complaints**, then open **Complaints**. Two are read without help. Two ask you which website is meant.
 6. **Follow a chain.** On **Operators**, under *Why are two sites linked?*, choose `kaasu-now.example` and `securepay-desk.example`. Which step would you check first?
+7. **Look at the real internet, safely.** On **New sites**, press **Read real names**. Which names would you skip, and why? Do not open any of them.
 
 ## What VALAI cannot do yet
 

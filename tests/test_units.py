@@ -368,16 +368,17 @@ def chooser():
 
 @pytest.mark.parametrize(("host", "clue"), [
     ("quickrupee-9.in", "Almost the same name as quickrupee-1.com"), ("nila-traders.com", "Word used by known operators: nila"),
-    ("free-emi.com", "Word common in scams: emi"), ("workfromhome.in", "Word common in scams: work from home")])
+    ("free-emi.com", "Word common in scams: emi"), ("easy-loan.pages.dev", "Word common in scams: loan"),
+    ("onlinesbi-kyc.workers.dev", "Resembles onlinesbi.sbi"), ("workfromhome.in", "Word common in scams: work from home")])
 def test_a_name_is_chosen_for_a_stated_reason(host, clue):
     score, reasons = chooser().judge(host)
     assert score > 0
     assert any(r.startswith(clue) for r in reasons)
 
 
-@pytest.mark.parametrize("host", ["sloane-interiors.com", "emirates-tailors.com", "madurai-bakery.com", "quickrupee-1.com"])
+@pytest.mark.parametrize("host", ["sloane-interiors.com", "emirates-tailors.com", "madurai-bakery.com", "quickrupee-1.com", "manila-shop.com"])
 def test_ordinary_names_carry_no_false_clue(host):
-    assert not [r for r in chooser().judge(host)[1] if "loan" in r or "emi" in r or "Almost" in r]
+    assert not [r for r in chooser().judge(host)[1] if "loan" in r or "emi" in r or "nila" in r or "Almost" in r]
 
 
 def test_likeliest_names_are_visited_first_and_the_rest_wait():

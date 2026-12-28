@@ -6,7 +6,7 @@ A clue in a name is a reason to look, never evidence: the visit decides whether 
 import re
 from collections import Counter
 
-from .extract import lookalike, skeleton, split_host
+from .extract import lookalike, skeleton, split_site
 
 IMITATION, TOPIC, HABIT = 5, 2, 1  # how much each kind of clue counts
 MAX_TOPIC_WORDS = 2  # a name stuffed with scam words must not outrank an imitation
@@ -52,8 +52,8 @@ class Chooser:
 
     def judge(self, host: str) -> tuple[int, list[str]]:
         """Score one name, with a plain reason for each clue."""
-        domain, score, reasons = split_host(host) or host, 0, []
-        if like := lookalike(domain, self.protected):
+        domain, score, reasons = split_site(host) or host, 0, []
+        if like := lookalike(domain if domain in self.protected else f"{_label(domain)}.com", self.protected):
             score += IMITATION
             reasons.append(f"Resembles {like[0]}: {like[1]}")
         if (twin := self.known.get(_stem(domain))) and twin != domain:
@@ -63,7 +63,7 @@ class Chooser:
         if topics := self._topic_words(words):
             score += TOPIC * min(len(topics), MAX_TOPIC_WORDS)
             reasons.append(f"Word common in scams: {', '.join(topics)}")
-        if habits := sorted(h for h in self.habits if _uses(h, words)):
+        if habits := sorted(self.habits & set(words)):
             score += HABIT
             reasons.append(f"Word used by known operators: {', '.join(habits)}")
         return score, reasons
@@ -80,7 +80,7 @@ def choose(names: dict[str, str], limit: int, chooser: Chooser) -> tuple[list[di
     judged.sort(key=lambda x: -x["score"])  # stable: equal names keep the order of the list
     visit, waiting, domains = [], [], set()
     for x in judged:
-        domain = split_host(x["host"])
+        domain = split_site(x["host"])
         if len(visit) < limit and domain not in domains:
             domains.add(domain)
             visit.append(x)

@@ -18,7 +18,7 @@ from playwright.sync_api import expect, sync_playwright
 from tests.conftest import PASSWORD
 
 SHOTS = os.environ.get("VALAI_SHOTS")
-PAGES = ("overview", "complaints", "sites", "operators", "accounts", "notices", "alerts", "evidence", "settings")
+PAGES = ("overview", "complaints", "sites", "operators", "accounts", "notices", "newsites", "alerts", "evidence", "settings")
 
 
 @pytest.fixture(scope="module")
@@ -167,8 +167,12 @@ def test_officer_journey(server):
         expect(page.locator("#alert-count")).to_have_text("2", timeout=60000)
         go("alerts")
         expect(page.locator("main")).to_contain_text("a confirmed operator")
+        go("newsites")
         page.get_by_text("See the names and why they were chosen").click()
         expect(page.locator("#round tbody tr").first).to_contain_text("Operator A")
+        shot("newsites")
+        expect(page.get_by_role("button", name="Read real names")).to_be_visible()  # not pressed: tests stay offline
+        go("alerts")
         shot("alerts")
 
         # An unclear website name is settled by the officer
@@ -223,6 +227,11 @@ def test_officer_journey(server):
                 over = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
                 assert over <= 0, f"{name} is {over}px too wide at {width}px"
         page.set_viewport_size({"width": 375, "height": 800})
+        go("sites")
+        assert page.locator("tbody td").first.bounding_box()["width"] >= 130, "site names squeezed on a phone"
+        assert page.locator(".side").bounding_box()["height"] < 130, "the menu takes up too much of a phone"
+        go("settings")
+        expect(page.get_by_role("link", name="Settings")).to_be_in_viewport()  # the sliding menu shows where you are
         go("overview")
         shot("phone")
 

@@ -212,7 +212,7 @@ def test_unsafe_addresses_cannot_be_added(patrol, url):
 def test_access_rules(patrol):
     from fastapi.testclient import TestClient
     outsider = TestClient(patrol.app, headers={"X-VALAI": "1"})
-    for path in ("/sites", "/complaints", "/operators", "/notices", "/audit", "/rules", "/export/csv", "/status", "/evidence/abc", "/indicators", "/unclear", "/watch", "/links/explain?a=1&b=2", "/demo/accuracy"):
+    for path in ("/sites", "/complaints", "/operators", "/notices", "/audit", "/rules", "/export/csv", "/status", "/evidence/abc", "/indicators", "/unclear", "/watch", "/names", "/links/explain?a=1&b=2", "/demo/accuracy"):
         assert outsider.get("/api" + path).status_code == 401, path
     assert outsider.post("/api/setup", json={"username": "second", "password": PASSWORD}).status_code == 409
     assert TestClient(patrol.app).post("/api/login", json={"username": "chief", "password": PASSWORD}).status_code == 403

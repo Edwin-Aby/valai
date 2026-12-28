@@ -58,7 +58,8 @@ function ask(title, body, ok) {
 }
 
 const PAGES = { overview: ['Overview', overview], complaints: ['Complaints', complaints], sites: ['Sites', sites], operators: ['Operators', operators],
-  accounts: ['Accounts named', accounts], notices: ['Notices', notices], alerts: ['Alerts', alerts], evidence: ['Evidence log', evidence], settings: ['Settings', settings] };
+  accounts: ['Accounts named', accounts], notices: ['Notices', notices], newsites: ['New sites', newSites], alerts: ['Alerts', alerts], evidence: ['Evidence log', evidence], settings: ['Settings', settings] };
+const NAV = { Case: ['overview', 'complaints', 'sites', 'operators', 'accounts', 'notices'], Watch: ['newsites', 'alerts'], System: ['evidence', 'settings'] };
 
 async function start() {
   let info;
@@ -67,7 +68,7 @@ async function start() {
   me = { ...info.user, demo: info.demo };
   lastStep = 0; steps = [];
   app.innerHTML = `<div class="shell"><header class="side"><div class="brand">VALAI<small lang="ta">வலை</small></div>
-    <nav aria-label="Main">${Object.entries(PAGES).map(([k, [name]]) => `<a href="#/${k}" data-page="${k}">${name}${k === 'alerts' ? '<span class="count" id="alert-count" hidden></span>' : ''}</a>`).join('')}</nav>
+    <nav aria-label="Main">${Object.entries(NAV).map(([group, keys]) => `<h2>${group}</h2>${keys.map(k => `<a href="#/${k}" data-page="${k}">${PAGES[k][0]}${k === 'alerts' ? '<span class="count" id="alert-count" hidden></span>' : ''}</a>`).join('')}`).join('')}</nav>
     <div class="who"><div>${esc(me.username)}<br>${me.role === 'admin' ? 'Administrator' : 'Officer'}</div><button class="small" id="out">Sign out</button></div></header><main id="view" tabindex="-1"></main></div>`;
   document.getElementById('out').onclick = async () => { clearTimeout(timer); try { await post('/logout'); } catch { /* the session ends by itself */ } me = null; location.hash = ''; start(); };
   await poll();
@@ -111,10 +112,10 @@ function showJob() {
   if (box) {
     const j = status.job, busy = j || status.waiting.length;
     box.hidden = !busy;
-    if (busy) box.innerHTML = `<h2>${esc(j ? j.title : status.waiting[0])}</h2><progress max="${j?.total || 1}" ${j?.total ? `value="${j.done}"` : ''} aria-label="Progress"></progress><p class="soft">${j?.total ? `${j.done} of ${plural(j.total, 'site')} visited` : 'Starting'}${status.waiting.length ? `. ${plural(status.waiting.length, 'job')} waiting` : ''}</p>`;
+    if (busy) box.innerHTML = `<h2>${esc(j ? j.title : status.waiting[0])}</h2><progress max="${j?.total || 1}" ${j?.total ? `value="${j.done}"` : ''} aria-label="Progress"></progress><p class="soft">${j?.total ? `${j.done} of ${plural(j.total, 'site')} visited` : 'Working'}${status.waiting.length ? `. ${plural(status.waiting.length, 'job')} waiting` : ''}</p>`;
   }
   const list = document.getElementById('steps');
-  if (list) list.innerHTML = steps.map(s => `<li><b>${esc(s.agent)}</b> ${s.host ? `<a href="#/sites/${s.site_id}">${esc(s.host)}</a>: ` : ''}${esc(s.message)}</li>`).join('') || '<li class="soft">Nothing yet.</li>';
+  if (list) list.innerHTML = steps.map(s => `<li><b>${esc(s.agent)}</b><span>${s.host ? `<a href="#/sites/${s.site_id}">${esc(s.host)}</a>: ` : ''}${esc(s.message)}</span></li>`).join('') || '<li class="soft">Nothing yet.</li>';
 }
 
 async function route(quiet = false) {
@@ -122,6 +123,8 @@ async function route(quiet = false) {
   const [page, id, ...more] = location.hash.replace(/^#\/?/, '').split('/');
   const key = PAGES[page] ? page : 'overview';
   document.querySelectorAll('.side nav a').forEach(a => a.toggleAttribute('aria-current', a.dataset.page === key));
+  const nav = document.querySelector('.side nav'), here = nav.querySelector('[aria-current]');
+  nav.scrollLeft = here.offsetLeft - (nav.clientWidth - here.offsetWidth) / 2; // on a phone the menu is one row that slides
   document.title = `${PAGES[key][0]} · VALAI`;
   const view = document.getElementById('view'), token = ++viewToken;
   if (!quiet) { view.innerHTML = '<p class="soft">Loading…</p>'; window.scrollTo(0, 0); }
@@ -150,6 +153,18 @@ function importer(root) {
 }
 const importButtons = primary => `<input type="file" id="file" accept=".xlsx,.csv" hidden aria-label="Complaint sheet"><button id="upload" class="${primary && !me.demo ? 'primary' : ''}">Import NCRP sheet</button>`;
 
+/** The decisions waiting for a person, most useful first. */
+function nextSteps(d) {
+  const open = d.operators.filter(o => !o.confirmed_at), needs = n => n === 1 ? 'needs' : 'need';
+  const todo = [
+    [d.unclear, 'complaints', `${plural(d.unclear, 'website name')} in the complaints ${needs(d.unclear)} an officer`],
+    [d.unread, 'alerts', `${plural(d.unread, 'alert')} to read`],
+    [d.pending, 'sites', `${plural(d.pending, 'site')} to review`],
+    [open.length, `operators/${open[0]?.id}`, `${plural(open.length, 'operator')} to confirm`],
+    [d.drafts, 'notices', `${plural(d.drafts, 'draft notice')} ${needs(d.drafts)} an administrator`]].filter(([n]) => n);
+  return `<section class="card"><h2>What needs you</h2>${todo.length ? `<ul class="next">${todo.map(([, to, text]) => `<li><a href="#/${to}">${text}</a></li>`).join('')}</ul>` : '<p class="soft">Nothing is waiting for a decision.</p>'}</section>`;
+}
+
 async function overview(root) {
   const d = await api('/overview');
   if (!d.complaints && !d.sites) {
@@ -158,9 +173,10 @@ async function overview(root) {
   }
   const max = Math.max(1, ...Object.values(d.levels));
   root.innerHTML = `${head('Overview', 'From scam websites to scam operators.', `${importButtons()}<button id="watch">Look for new sites</button>`)}${job}
-    <section class="card"><div class="answer"><div><strong>${d.complaints}</strong>complaints</div><div><strong>${d.linked}</strong>linked scam sites</div><div><strong>${d.operators.length}</strong>${d.operators.length === 1 ? 'operator' : 'operators'}</div>${d.linked ? `<div><strong>${d.notices_planned}</strong>notices needed instead of ${d.linked}</div>` : ''}</div>${d.unclear ? `<p></p><p><a href="#/complaints">${plural(d.unclear, 'website name')} in the complaints ${d.unclear === 1 ? 'needs' : 'need'} an officer</a></p>` : ''}</section>
+    <section class="card"><div class="answer"><div><strong>${d.complaints}</strong>complaints</div><div><strong>${d.linked}</strong>linked scam sites</div><div><strong>${d.operators.length}</strong>${d.operators.length === 1 ? 'operator' : 'operators'}</div>${d.linked ? `<div><strong>${d.notices_planned}</strong>notices needed instead of ${d.linked}</div>` : ''}</div></section>
+    ${nextSteps(d)}
     <div class="grid"><section class="card"><h2>Operators</h2>${d.operators.length ? `<div class="scroll"><table><thead><tr><th>Operator<th class="num">Sites<th class="num">Complaints<th class="num">Notices<th>Status</thead><tbody>${d.operators.map(o => `<tr><td><a href="#/operators/${o.id}">Operator ${esc(o.label)}</a><td class="num">${o.size}<td class="num">${o.complaints}<td class="num">${o.plan.steps.length}<td>${tag(o.confirmed_at ? 'Confirmed' : 'Pending')}</tr>`).join('')}</tbody></table></div>` : '<p class="soft">No two sites share a strong fingerprint yet.</p>'}</section>
-    <section class="card"><h2>Sites by risk level</h2>${Object.entries(d.levels).map(([k, n]) => `<div class="bar"><span>${k}</span><i class="${n ? k : ''}" data-w="${Math.round(100 * n / max)}"></i><span>${n}</span></div>`).join('')}<p class="soft">${plural(d.pending, 'site')} waiting for an officer. ${d.captured} captured, ${d.failed} could not be opened.</p><a href="#/sites">Review sites</a></section></div>
+    <section class="card"><h2>Sites by risk level</h2>${Object.entries(d.levels).map(([k, n]) => `<div class="bar"><span>${k}</span><i class="${n ? k : ''}" data-w="${Math.round(100 * n / max)}"></i><span>${n}</span></div>`).join('')}<p class="soft">${d.captured} captured, ${d.failed} could not be opened.</p></section></div>
     <div class="grid"><section class="card"><h2>Agent activity</h2><ul class="steps" id="steps"></ul></section>
     <section class="card"><h2>Latest alerts</h2>${d.alerts.map(a => `<p><b>${esc(a.title)}</b><br><span class="soft">${when(a.at)}</span></p>`).join('') || '<p class="soft">No alerts. New sites by known operators and changes on monitored sites appear here.</p>'}
     <p class="soft">${d.ai ? `Local AI: ${esc(d.ai)}` : 'Local AI is not running. Rules and patterns are doing all the work.'}</p></section></div>
@@ -381,7 +397,7 @@ async function notices(root) {
 
 /** The names picked in the last look for new sites, with the clue behind each choice. */
 function watchCard(w) {
-  if (!w) return '';
+  if (!w) return '<section class="card"><h2>Last look for new sites</h2><p class="soft">VALAI has not looked yet. It looks by itself every few hours while it is running.</p></section>';
   const result = x => !x.checked ? tag('Not visited yet') : x.operator ? `<a href="#/sites/${x.site_id}">${tag(`Operator ${x.operator}`, 'Critical')}</a>` : x.possible ? `<a href="#/sites/${x.site_id}">${tag('Possible link', 'Medium')}</a>` : 'No match';
   const rows = [...w.visited].sort((a, b) => Boolean(b.operator || b.possible) - Boolean(a.operator || a.possible));
   return `<section class="card" id="round"><h2>Last look for new sites</h2><div class="answer"><div><strong>${w.new.toLocaleString()}</strong>new names</div><div><strong>${w.visited.length}</strong>chosen to visit</div><div><strong>${w.waiting}</strong>waiting for the next look</div></div>
@@ -389,12 +405,27 @@ function watchCard(w) {
     ${rows.length ? `<details><summary>See the names and why they were chosen</summary><div class="scroll"><table><thead><tr><th>Name and reason<th>Result</thead><tbody>${rows.map(x => `<tr><td>${esc(x.host)}<br><span class="soft">${x.reasons.map(esc).join('<br>') || 'No clue in the name. It filled a free place.'}</span><td>${result(x)}</tr>`).join('')}</tbody></table></div></details>` : ''}</section>`;
 }
 
-async function alerts(root) {
-  const [items, round] = await Promise.all([api('/alerts'), api('/watch')]);
-  root.innerHTML = `${head('Alerts', 'New sites by known operators, and changes on sites VALAI has visited before.', `<button id="monitor">Re-check monitored sites</button><button id="watch">Look for new sites</button>${items.some(a => !a.seen_by) ? '<button class="primary" id="seen">Mark all as read</button>' : ''}`)}${job}
-    ${items.map(a => `<section class="card ${a.seen_by ? '' : 'job'}"><h2>${a.site_id ? `<a href="#/sites/${a.site_id}">${esc(a.title)}</a>` : esc(a.title)}</h2><p class="wrap">${esc(a.detail).replaceAll('\n', '<br>')}</p><p class="soft">${when(a.at)}${a.seen_by ? `, read by ${esc(a.seen_by)}` : ''}</p></section>`).join('') || '<section class="card empty"><h2>No alerts</h2><p>VALAI re-checks confirmed sites and watches for new ones while it is running.</p></section>'}${watchCard(round)}`;
-  root.querySelector('#monitor').onclick = async e => { if (await act(e.target, () => post('/jobs/monitor'), 'Re-check started.')) poll(); };
+/** Real names from a public log. They are plain text on purpose: a link would invite someone to open one. */
+function realNamesCard(r) {
+  const found = !r ? '' : r.error ? `<p></p><p class="error">The last try failed: ${esc(r.error)}.</p>` : `<p></p><div class="answer"><div><strong>${r.names.toLocaleString()}</strong>names read</div><div><strong>${r.clues.toLocaleString()}</strong>with a clue</div><div><strong>0</strong>visited</div></div>
+    <p></p><p class="soft">Read ${when(r.at)} from ${esc(r.log)}. These come from certificates logged since ${when(r.since)}. Some are renewals, so a name here may not be new.</p>
+    ${r.picked.length ? `<h3>VALAI would start with these</h3><p>Most are probably honest or outside India. A clue in a name proves nothing, so <b>do not open or report a site because it is listed here</b>.</p><div class="scroll"><table><thead><tr><th>Name<th>Clue in the name</thead><tbody>${r.picked.map(x => `<tr><td class="wrap">${esc(x.host)}<td>${x.reasons.map(esc).join('<br>')}</tr>`).join('')}</tbody></table></div>` : '<p>None of them has a clue in its name.</p>'}`;
+  return `<section class="card" id="real"><h2>Real names, no visits</h2><p>See how VALAI would choose on the real internet. It reads about 10,000 of the newest certificates from a public log. It opens none of the sites and adds nothing to the case.</p>
+    <p class="soft">The log service will see this computer's internet address, as any website does. This uses about 15 MB.</p><button id="names">Read real names</button>${found}</section>`;
+}
+
+async function newSites(root) {
+  const [round, real] = await Promise.all([api('/watch'), api('/names')]);
+  root.innerHTML = `${head('New sites', 'Finding scam sites before anyone complains.', '<button class="primary" id="watch">Look for new sites</button>')}${job}${watchCard(round)}${realNamesCard(real)}`;
   root.querySelector('#watch').onclick = async e => { if (await act(e.target, () => post('/jobs/watch'), 'Looking for new sites by known operators.')) poll(); };
+  root.querySelector('#names').onclick = async e => { if (await act(e.target, () => post('/jobs/names'), 'Reading a public log. This takes about 20 seconds.')) poll(); };
+}
+
+async function alerts(root) {
+  const items = await api('/alerts');
+  root.innerHTML = `${head('Alerts', 'New sites by known operators, and changes on sites VALAI has visited before.', `<button id="monitor">Re-check monitored sites</button>${items.some(a => !a.seen_by) ? '<button class="primary" id="seen">Mark all as read</button>' : ''}`)}${job}
+    ${items.map(a => `<section class="card ${a.seen_by ? '' : 'job'}"><h2>${a.site_id ? `<a href="#/sites/${a.site_id}">${esc(a.title)}</a>` : esc(a.title)}</h2><p class="wrap">${esc(a.detail).replaceAll('\n', '<br>')}</p><p class="soft">${when(a.at)}${a.seen_by ? `, read by ${esc(a.seen_by)}` : ''}</p></section>`).join('') || '<section class="card empty"><h2>No alerts</h2><p>VALAI re-checks confirmed sites and watches for new ones while it is running.</p></section>'}`;
+  root.querySelector('#monitor').onclick = async e => { if (await act(e.target, () => post('/jobs/monitor'), 'Re-check started.')) poll(); };
   root.querySelector('#seen')?.addEventListener('click', async e => { if (await act(e.target, () => post('/alerts/seen'))) { await poll(); reload(); } });
 }
 

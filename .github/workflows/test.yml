@@ -9,7 +9,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        part: [tests/test_units.py, tests/test_patrol.py, tests/test_ui.py]
+        part: [tests/test_units.py tests/test_certlog.py, tests/test_patrol.py, tests/test_ui.py]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

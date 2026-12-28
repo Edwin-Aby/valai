@@ -284,7 +284,8 @@ def create_app(lab=None):
                 "linked": sum(o["size"] for o in ops), "operators": ops, "notices_planned": sum(len(o["plan"]["steps"]) for o in ops),
                 "captured": sum(1 for r in active if r["facts"] and r["facts"]["outcome"] == "ok"),
                 "failed": sum(1 for r in active if r["facts"] and r["facts"]["outcome"] != "ok"),
-                "unclear": len(pipeline.unclear_sites()), "alerts": db.rows("SELECT * FROM alerts ORDER BY id DESC LIMIT 5"), "ai": llm.find_model(config.load()["llm"])}
+                "unclear": len(pipeline.unclear_sites()), "drafts": db.one("SELECT COUNT(*) n FROM notices WHERE status='draft'")["n"],
+                "unread": db.one("SELECT COUNT(*) n FROM alerts WHERE seen_by IS NULL")["n"], "alerts": db.rows("SELECT * FROM alerts ORDER BY id DESC LIMIT 5"), "ai": llm.find_model(config.load()["llm"])}
 
     # Complaints ----------------------------------------------------------------------------------------------
     @app.post("/api/complaints/import")
@@ -623,7 +624,7 @@ def create_app(lab=None):
     @app.get("/api/watch")
     def last_watch(_: User):
         """The names chosen in the last look for new sites, why, and what each visit showed."""
-        last = pipeline.watch_round()
+        last = pipeline.recall("watch_round")
         if not last:
             return None
         now = {s["host"]: s for s in db.rows("SELECT id, host, operator_id, state FROM sites WHERE origin='watch'")}
@@ -635,14 +636,20 @@ def create_app(lab=None):
             x["possible"] = s.get("id") in possible
         return {**last, "waiting": len(last["waiting"])}
 
+    @app.get("/api/names")
+    def real_names(_: User):
+        """The last sample of real names. None of them was visited."""
+        return pipeline.recall("real_names")
+
     @app.post("/api/alerts/seen")
     def alerts_seen(user: User):
         db.conn().execute("UPDATE alerts SET seen_by=? WHERE seen_by IS NULL", (user["username"],))
         return {"ok": True}
 
     @app.post("/api/jobs/{kind}")
-    def run_job(kind: Literal["monitor", "watch", "blacklists"], user: User):
-        title = {"monitor": "Re-check monitored sites", "watch": "Look for new sites by known operators", "blacklists": "Update blacklists"}[kind]
+    def run_job(kind: Literal["monitor", "watch", "names", "blacklists"], user: User):
+        title = {"monitor": "Re-check monitored sites", "watch": "Look for new sites by known operators",
+                 "names": "Read real names from a public log", "blacklists": "Update blacklists"}[kind]
         if title in patrol.waiting:
             raise HTTPException(409, "That job is already waiting")
         db.audit(user["username"], "job_started", job=title)

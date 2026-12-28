@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 from playwright.async_api import async_playwright
 
-from . import assess, capture, config, db, fingerprint, graph, ingest, intel, llm, watch
+from . import assess, capture, certlog, config, db, fingerprint, graph, ingest, intel, llm, watch
 from .extract import extract, split_host
 from .proxy import LAB_SUFFIX, GuardProxy
 
@@ -203,10 +203,19 @@ def changes(before, after):
     return out
 
 
-def watch_round():
-    """What the last look for new sites listed, chose and left waiting. None before the first one."""
-    row = db.one("SELECT value FROM config WHERE key='watch_round'")
+def recall(key):
+    """A saved report: 'watch_round' (the last look for new sites) or 'real_names' (the last read of a public log)."""
+    row = db.one("SELECT value FROM config WHERE key=?", key)
     return json.loads(row["value"]) if row else None
+
+
+def remember(key, report):
+    db.conn().execute("INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                      (key, json.dumps({"at": db.now(), **report}, ensure_ascii=False)))
+
+
+def chooser(cfg):
+    return watch.Chooser(cfg, [r["domain"] for r in db.rows("SELECT DISTINCT domain FROM sites WHERE operator_id IS NOT NULL")])
 
 
 def variants(domain):
@@ -429,22 +438,36 @@ class Patrol:
                     live = await asyncio.gather(*(asyncio.to_thread(intel.resolves, n) for n in names))
                     fresh.update({n: f"Look-alike of {s['domain']}" for n, up in zip(names, live, strict=True) if up})
         # Names with a clue that did not fit into the last round; a live list may no longer show them.
-        for x in (watch_round() or {}).get("waiting", []):
+        for x in (recall("watch_round") or {}).get("waiting", []):
             if cfg["internet"] or x["host"].endswith(LAB_SUFFIX):
                 fresh.setdefault(x["host"], x["source"])
         seen = {r["domain"] for r in db.rows("SELECT domain FROM watch_seen UNION SELECT host FROM sites")}
         new = {h: s for h, s in fresh.items() if h not in seen and not trusted(split_host(h), cfg)}
-        known = [r["domain"] for r in db.rows("SELECT DISTINCT domain FROM sites WHERE operator_id IS NOT NULL")]
-        visit, waiting = watch.choose(new, cfg["watch"]["max_new_domains"], watch.Chooser(cfg, known))
+        visit, waiting = watch.choose(new, cfg["watch"]["max_new_domains"], chooser(cfg))
         with db.tx() as c:
             c.executemany("INSERT INTO watch_seen(domain,at) VALUES(?,?)", [(x["host"], db.now()) for x in visit])
             ids = [add_site(x["host"], None, "watch", x["source"], cfg) for x in visit]
-            c.execute("INSERT INTO config(key,value) VALUES('watch_round',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                      (json.dumps({"at": db.now(), "listed": len(fresh), "new": len(new), "visited": visit,
-                                   "waiting": waiting[:MAX_WAITING]}, ensure_ascii=False),))
+            remember("watch_round", {"listed": len(fresh), "new": len(new), "visited": visit, "waiting": waiting[:MAX_WAITING]})
         db.step("Watch", f"{len(new)} new name(s). Visiting {len(ids)}, the likeliest first")
         if ids:
             await self._scan(ids)
+
+    async def _names(self):
+        """Read real names from a public log and rank them. Nothing is visited, and no site is added."""
+        cfg = rules(self.lab)
+        try:
+            if not cfg["internet"]:
+                raise certlog.LogError("Internet access is off in the rules")
+            r = await certlog.newest_names()
+        except certlog.LogError as e:
+            db.step("Watch", f"Real names were not read: {e}")
+            return remember("real_names", {"error": str(e)})
+        names = {n: r["log"] for n in r["names"] if not trusted(split_host(n), cfg)}
+        picked, waiting = watch.choose(names, cfg["watch"]["max_new_domains"], chooser(cfg))
+        picked = [x for x in picked if x["score"]]
+        remember("real_names", {"log": r["log"], "since": r["from"], "certificates": r["certificates"], "names": len(names),
+                                "clues": len(picked) + len(waiting), "picked": picked})
+        db.step("Watch", f"{r['log']}: {len(names)} real names read, none visited")
 
     async def _blacklists(self):
         cfg = rules(self.lab)
